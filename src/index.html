@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Jira Desk</title>
+<style>
+* { box-sizing: border-box }
+:root { color: #192b43; background: #f2f5f9; font: 15px system-ui, sans-serif; --line: #dce4ef; --muted: #4e627b; --blue: #1948ad }
+body { margin: 0 }
+[hidden] { display: none !important }
+header { background: #142746; color: #fff; height: 64px; padding: 0 26px; display: flex; align-items: center; justify-content: space-between; gap: 20px }
+.brand { font-size: 20px; font-weight: 700 }
+.account { display: flex; gap: 14px; align-items: center; min-width: 0 }
+.account span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+main { max-width: 1440px; margin: auto; padding: 24px }
+button, input { font: inherit }
+button { cursor: pointer; border: 1px solid var(--line); background: #fff; color: #192b43; border-radius: 8px; padding: 8px 13px }
+button:hover:enabled { border-color: #7797d4; background: #eff5ff }
+button:focus-visible, input:focus-visible { outline: 2px solid #3874dd; outline-offset: 2px }
+button:disabled { opacity: .55; cursor: default }
+.primary { background: var(--blue); color: #fff; border-color: var(--blue) }
+.primary:hover:enabled { background: #12377f }
+.card { background: #fff; border: 1px solid var(--line); border-radius: 13px; min-width: 0 }
+.login { margin: 11vh auto 0; max-width: 440px; padding: 28px }
+h1, h2, h3, p { margin-top: 0 }
+h1 { font-size: 27px; margin-bottom: 8px }
+h2 { font-size: 22px; overflow-wrap: anywhere }
+p, label { line-height: 1.55 }
+.hint, .muted { color: var(--muted) }
+label { display: block; font-weight: 600; margin-top: 22px }
+input { display: block; width: 100%; border: 1px solid #a6b5c8; border-radius: 8px; padding: 10px 11px; margin: 7px 0 13px }
+.layout { display: grid; grid-template-columns: minmax(250px, 2fr) minmax(320px, 3fr); gap: 18px; align-items: start }
+.toolbar, .pager { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 14px }
+.toolbar h2 { margin: 0 auto 0 0; font-size: clamp(17px, 2.1vw, 22px) }
+.toolbar button { flex: none }
+.status-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 4px 12px; max-height: 200px; overflow: auto }
+.status-options label { display: flex; align-items: center; gap: 7px; margin: 0; font-weight: normal }
+.status-options input { width: auto; margin: 4px 0 }
+#back-to-list { display: none }
+.pager { border-top: 1px solid var(--line); font-size: 13px }
+#tasks button { border: 0; border-top: 1px solid var(--line); border-radius: 0; display: block; width: 100%; text-align: left; padding: 12px 14px; overflow-wrap: anywhere }
+#tasks button[aria-pressed=true] { background: #eaf1ff; box-shadow: inset 3px 0 var(--blue) }
+.issue-meta { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 3px 9px; font-size: 13px; margin-bottom: 4px; color: var(--muted) }
+.key { font-weight: 700; color: var(--blue) }
+.detail { padding: 22px; position: sticky; top: 12px; max-height: calc(100vh - 36px); overflow: auto; overflow-wrap: anywhere }
+dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 8px 15px; margin-bottom: 24px }
+dt { color: var(--muted) }
+dd { margin: 0 }
+#description { white-space: pre-wrap }
+.actions { display: flex; gap: 8px; flex-wrap: wrap; margin: 12px 0 }
+#navigation { margin: 0 0 14px }
+#query { display: flex; gap: 8px; align-items: center; flex: 1 1 360px }
+#query input { margin: 0 }
+dialog { width: min(640px, calc(100% - 30px)); max-height: 85vh; color: inherit; border: 1px solid var(--line); border-radius: 13px; padding: 22px; overflow: auto }
+dialog::backdrop { background: #14274699 }
+dialog textarea, dialog select { display: block; width: 100%; margin: 6px 0 12px; padding: 8px; font: inherit; border: 1px solid #a6b5c8; border-radius: 7px }
+dialog label { margin-top: 12px }
+dialog article { border-top: 1px solid var(--line); padding: 10px 0; white-space: pre-wrap; overflow-wrap: anywhere }
+.file-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 9px 0 }
+.file-name { flex: 1 1 150px; overflow-wrap: anywhere }
+#operation-body img { max-width: 100%; max-height: 65vh; object-fit: contain }
+.attachment-text { white-space: pre-wrap; overflow-wrap: anywhere }
+.error { color: #8f2020; margin: 12px 0 0 }
+#list-message { margin: 0; padding: 0 14px 12px }
+@media (max-width: 720px) {
+  header { padding: 0 14px }
+  main { padding: 12px }
+  .layout { grid-template-columns: 1fr }
+  .detail { position: static; max-height: none }
+  .detail-open .task-list { display: none }
+  .layout:not(.detail-open) .detail { display: none }
+  #back-to-list { display: inline-block; margin-bottom: 12px }
+  .toolbar { flex-wrap: wrap }
+}
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">Jira Desk</div>
+  <div class="account" id="account" hidden><span id="name"></span><button id="logout">Отключиться</button></div>
+</header>
+<main>
+  <section class="login card" id="login">
+    <h1>Подключение к Jira</h1>
+    <p class="hint">jira.data-integration.ru</p>
+    <form id="connect" autocomplete="off">
+      <label for="token">Персональный токен Jira</label>
+      <input id="token" type="password" required maxlength="4096" spellcheck="false" autocomplete="off">
+      <p class="hint">Создайте токен в профиле Jira, в разделе Personal access tokens. Токен хранится в памяти до отключения или выхода из приложения.</p>
+      <button class="primary" id="connect-button">Подключиться</button>
+      <p class="error" id="login-error" role="alert" hidden></p>
+    </form>
+  </section>
+  <nav class="actions" id="navigation" hidden aria-label="Работа с задачами">
+    <button id="mine">Мои задачи</button>
+    <button id="new-issue">Создать задачу</button>
+    <button id="boards">Доски</button>
+    <button id="api-access">Проверить API</button>
+    <form id="query"><input id="jql" aria-label="Ключ задачи или запрос JQL" placeholder="Ключ задачи или запрос JQL" maxlength="3500" required><button>Найти</button></form>
+  </nav>
+  <section class="layout" id="workspace" hidden>
+    <section class="card task-list" aria-label="Список задач">
+      <div class="toolbar"><h2 id="list-title">Мои задачи</h2><button id="filters">Фильтры</button><button id="sort">Сортировка</button><button id="refresh">Обновить</button></div>
+      <p id="list-message" role="status" hidden></p>
+      <div id="tasks"></div>
+      <div class="pager"><button id="prev" disabled>Назад</button><span id="range" aria-live="polite"></span><button id="next" disabled>Далее</button></div>
+    </section>
+    <section class="card detail" id="detail" aria-label="Карточка задачи">
+      <button id="back-to-list">← К списку</button>
+      <p id="detail-message" class="muted" role="status">Выберите задачу из списка.</p>
+      <article id="issue" hidden>
+        <p id="issue-key" class="key"></p>
+        <h2 id="summary" tabindex="-1"></h2>
+        <dl id="metadata"></dl>
+        <div class="actions" id="issue-actions"></div>
+        <p id="action-message" role="status"></p>
+        <h3>Описание</h3>
+        <p id="description"></p>
+        <section id="card-files" hidden aria-label="Вложения">
+          <h3>Вложения</h3>
+          <div id="card-file-list"></div>
+          <p id="file-message" role="status" hidden></p>
+        </section>
+      </article>
+    </section>
+  </section>
+</main>
+<dialog id="operation">
+  <h2 id="operation-title"></h2>
+  <div id="operation-body"></div>
+  <p id="operation-error" class="error" role="alert" hidden></p>
+  <button id="operation-close">Закрыть</button>
+</dialog>
+<script>/* APP_SCRIPT */</script>
+</body>
+</html>

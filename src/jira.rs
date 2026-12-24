@@ -1,0 +1,881 @@
+use base64::{engine::general_purpose::STANDARD, Engine};
+use reqwest::{blocking, header, Url};
+use serde::{de::DeserializeOwned, Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::{
+    io::Read,
+    sync::{mpsc, Arc, Mutex},
+    thread,
+    time::Duration,
+};
+
+const API: &str = "https://jira.data-integration.ru/rest/";
+const PAGE_SIZE: u64 = 30;
+const FIELDS: &str = "summary,status,priority,updated";
+const MAX_ATTACHMENT: usize = 8 * 1024 * 1024;
+const PREFETCH_FILE: usize = 2 * 1024 * 1024;
+const PREFETCH_TOTAL: usize = 6 * 1024 * 1024;
+
+#[derive(Deserialize)]
+pub struct Request {
+    id: u32,
+    #[serde(flatten)]
+    action: Action,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case")]
+enum Action {
+    Connect {
+        token: String,
+    },
+    Disconnect,
+    List {
+        start: u64,
+        jql: Option<String>,
+    },
+    Issue {
+        key: String,
+    },
+    Permissions {
+        key: String,
+    },
+    EditFields {
+        key: String,
+    },
+    EditableValues {
+        key: String,
+        fields: Vec<String>,
+    },
+    Edit {
+        key: String,
+        fields: serde_json::Map<String, Value>,
+    },
+    Transitions {
+        key: String,
+    },
+    Transition {
+        key: String,
+        transition: u64,
+        fields: serde_json::Map<String, Value>,
+    },
+    Comments {
+        key: String,
+        start: u64,
+    },
+    AddComment {
+        key: String,
+        body: String,
+    },
+    Assign {
+        key: String,
+        name: Option<String>,
+    },
+    Assignable {
+        key: String,
+        name: String,
+    },
+    Projects,
+    CreateTypes {
+        project: u64,
+    },
+    CreateFields {
+        project: u64,
+        issue_type: u64,
+    },
+    Create {
+        project: u64,
+        issue_type: u64,
+        fields: serde_json::Map<String, Value>,
+    },
+    Boards {
+        start: u64,
+    },
+    ApiAccess,
+    Statuses,
+    BoardIssues {
+        board: u64,
+        start: u64,
+        jql: Option<String>,
+    },
+    Worklog {
+        key: String,
+        time_spent: String,
+        comment: String,
+    },
+    Upload {
+        key: String,
+        filename: String,
+        encoded: String,
+    },
+    Download {
+        attachment: u64,
+    },
+    OpenAttachment {
+        attachment: u64,
+    },
+    LinkTypes,
+    CreateLink {
+        key: String,
+        other: String,
+        link_type: u64,
+        reverse: bool,
+    },
+}
+
+#[derive(Serialize)]
+pub struct Reply {
+    id: u32,
+    data: Option<Value>,
+    error: Option<String>,
+}
+
+#[derive(Clone)]
+pub struct Client(blocking::Client);
+
+impl Client {
+    pub fn new() -> Result<Self, reqwest::Error> {
+        blocking::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .connect_timeout(Duration::from_secs(8))
+            .timeout(Duration::from_secs(20))
+            .user_agent(concat!("JiraDesk/", env!("CARGO_PKG_VERSION")))
+            .build()
+            .map(Self)
+    }
+
+    fn get<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        token: &header::HeaderValue,
+        query: &[(&str, &str)],
+    ) -> Result<T, String> {
+        self.get_api(&format!("api/2/{path}"), token, query)
+    }
+
+    fn get_api<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        token: &header::HeaderValue,
+        query: &[(&str, &str)],
+    ) -> Result<T, String> {
+        self.send(self.0.get(format!("{API}{path}")).query(query), token)?
+            .json()
+            .map_err(|_| "Jira вернула неожиданный ответ.".into())
+    }
+
+    fn write(
+        &self,
+        method: reqwest::Method,
+        path: &str,
+        token: &header::HeaderValue,
+        body: Value,
+    ) -> Result<Value, String> {
+        let response = self.send(
+            self.0
+                .request(method, format!("{API}api/2/{path}"))
+                .json(&body),
+            token,
+        )?;
+        if response.status().as_u16() == 204 || response.content_length() == Some(0) {
+            return Ok(Value::Null);
+        }
+        let message =
+            "Jira приняла запрос, но вернула неожиданный ответ. Обновите данные перед повтором.";
+        let body = response.bytes().map_err(|_| message)?;
+        if body.is_empty() {
+            return Ok(Value::Null);
+        }
+        serde_json::from_slice(&body).map_err(|_| message.into())
+    }
+
+    fn send(
+        &self,
+        request: blocking::RequestBuilder,
+        token: &header::HeaderValue,
+    ) -> Result<blocking::Response, String> {
+        let response = request
+            .header(header::AUTHORIZATION, token.clone())
+            .header(header::ACCEPT, "application/json")
+            .send()
+            .map_err(|error| {
+                if error.is_timeout() {
+                    "Jira не ответила вовремя. Попробуйте ещё раз."
+                } else {
+                    "Не удалось подключиться к Jira. Проверьте сеть, VPN и сертификат сервера."
+                }
+            })?;
+        match response.status().as_u16() {
+            200..=299 => Ok(response),
+            300..=399 | 401 => {
+                Err("Jira не приняла токен. Проверьте, что PAT действителен.".into())
+            }
+            403 => Err("Jira отказала в доступе. Проверьте права учётной записи.".into()),
+            404 => Err("Задача или адрес API недоступны.".into()),
+            400 | 409 | 422 => {
+                let code = response.status();
+                let details = response
+                    .json::<Value>()
+                    .ok()
+                    .map(|value| {
+                        let mut messages = Vec::new();
+                        if let Some(errors) = value.get("errorMessages").and_then(Value::as_array) {
+                            messages
+                                .extend(errors.iter().filter_map(Value::as_str).map(str::to_owned));
+                        }
+                        if let Some(errors) = value.get("errors").and_then(Value::as_object) {
+                            messages.extend(errors.iter().filter_map(|(key, value)| {
+                                Some(format!("{key}: {}", value.as_str()?))
+                            }));
+                        }
+                        messages.join(" • ")
+                    })
+                    .unwrap_or_default();
+                Err(format!("Jira отклонила запрос ({code}). {details}"))
+            }
+            429 => Err("Jira ограничила частоту запросов. Повторите позже.".into()),
+            code => Err(format!("Ошибка Jira (HTTP {code}).")),
+        }
+    }
+
+    fn attachment_bytes(
+        &self,
+        item: &Attachment,
+        token: &header::HeaderValue,
+        limit: usize,
+    ) -> Result<Vec<u8>, String> {
+        if item.size > limit as u64 {
+            return Err(format!(
+                "Размер файла превышает {} МиБ.",
+                limit / (1024 * 1024)
+            ));
+        }
+        let url = Url::parse(&item.content).map_err(|_| "Jira вернула неверный адрес файла.")?;
+        let prefix = format!("/secure/attachment/{}/", item.id);
+        if url.scheme() != "https"
+            || url.host_str() != Some("jira.data-integration.ru")
+            || url.port().is_some()
+            || !url.username().is_empty()
+            || url.password().is_some()
+            || !url.path().starts_with(&prefix)
+        {
+            return Err("Адрес файла не соответствует адресу вложения Jira.".into());
+        }
+        let mut bytes = Vec::new();
+        self.send(self.0.get(url), token)?
+            .take(limit as u64 + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|_| "Не удалось скачать файл.")?;
+        if bytes.len() > limit {
+            return Err("Размер файла превышает допустимый предел.".into());
+        }
+        Ok(bytes)
+    }
+}
+
+#[derive(Default)]
+struct AttachmentCache {
+    generation: u64,
+    files: Vec<(Attachment, Vec<u8>)>,
+}
+
+struct AttachmentJob {
+    generation: u64,
+    token: header::HeaderValue,
+    files: Vec<Attachment>,
+}
+
+struct Prefetch {
+    cache: Arc<Mutex<AttachmentCache>>,
+    send: mpsc::Sender<AttachmentJob>,
+}
+
+impl Prefetch {
+    fn new(client: Client) -> Self {
+        let cache = Arc::new(Mutex::new(AttachmentCache::default()));
+        let worker_cache = Arc::clone(&cache);
+        let (send, receive) = mpsc::channel::<AttachmentJob>();
+        thread::spawn(move || {
+            while let Ok(first) = receive.recv() {
+                let job = receive.try_iter().last().unwrap_or(first);
+                let mut remaining = PREFETCH_TOTAL;
+                for item in job.files.into_iter().take(8) {
+                    if worker_cache.lock().unwrap().generation != job.generation {
+                        break;
+                    }
+                    let limit = PREFETCH_FILE.min(remaining);
+                    if item.size > limit as u64 || remaining == 0 {
+                        continue;
+                    }
+                    if let Ok(bytes) = client.attachment_bytes(&item, &job.token, limit) {
+                        let mut cache = worker_cache.lock().unwrap();
+                        if cache.generation != job.generation {
+                            break;
+                        }
+                        remaining -= bytes.len();
+                        cache.files.push((item, bytes));
+                    }
+                }
+            }
+        });
+        Self { cache, send }
+    }
+
+    fn clear(&self) -> u64 {
+        let mut cache = self.cache.lock().unwrap();
+        cache.generation += 1;
+        cache.files.clear();
+        cache.generation
+    }
+
+    fn queue(&self, generation: u64, token: &header::HeaderValue, files: &[Attachment]) {
+        if !files.is_empty() {
+            let _ = self.send.send(AttachmentJob {
+                generation,
+                token: token.clone(),
+                files: files.to_vec(),
+            });
+        }
+    }
+
+    fn get(&self, id: u64) -> Option<(Attachment, Vec<u8>)> {
+        let id = id.to_string();
+        self.cache
+            .lock()
+            .unwrap()
+            .files
+            .iter()
+            .find(|(item, _)| item.id == id)
+            .cloned()
+    }
+}
+
+pub struct Session {
+    client: Client,
+    token: Option<header::HeaderValue>,
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    opened_files: Vec<tempfile::TempDir>,
+    prefetch: Prefetch,
+}
+
+impl Session {
+    pub fn new(client: Client) -> Self {
+        let prefetch = Prefetch::new(client.clone());
+        Self {
+            client,
+            token: None,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            opened_files: Vec::new(),
+            prefetch,
+        }
+    }
+
+    pub fn handle(&mut self, request: Request) -> Reply {
+        match self.execute(request.action) {
+            Ok(data) => Reply {
+                id: request.id,
+                data: Some(data),
+                error: None,
+            },
+            Err(error) => Reply {
+                id: request.id,
+                data: None,
+                error: Some(error),
+            },
+        }
+    }
+
+    fn execute(&mut self, action: Action) -> Result<Value, String> {
+        let action = match action {
+            Action::Connect { token } => {
+                let token = token.trim();
+                if token.is_empty()
+                    || token.len() > 4096
+                    || !token.bytes().all(|b| b.is_ascii_graphic())
+                {
+                    return Err("Введите действительный персональный токен Jira.".into());
+                }
+                let mut header = header::HeaderValue::from_str(&format!("Bearer {token}"))
+                    .map_err(|_| "Недопустимые символы в токене.")?;
+                header.set_sensitive(true);
+                let account: Account = self.client.get("myself", &header, &[])?;
+                self.token = Some(header);
+                return Ok(json!(account));
+            }
+            Action::Disconnect => {
+                self.token = None;
+                self.prefetch.clear();
+                #[cfg(not(any(target_os = "android", target_os = "ios")))]
+                self.opened_files.clear();
+                return Ok(Value::Null);
+            }
+            action => action,
+        };
+        let token = self.token.as_ref().ok_or("Сначала подключитесь к Jira.")?;
+        match action {
+            Action::List { start, jql } => {
+                let page: Page = self.client.get(
+                    "search",
+                    token,
+                    &[
+                        (
+                            "jql",
+                            jql.as_deref()
+                                .filter(|value| !value.trim().is_empty())
+                                .unwrap_or(
+                                    "assignee = currentUser() ORDER BY updated DESC, key DESC",
+                                ),
+                        ),
+                        ("fields", FIELDS),
+                        ("startAt", &start.to_string()),
+                        ("maxResults", &PAGE_SIZE.to_string()),
+                    ],
+                )?;
+                Ok(json!(page))
+            }
+            Action::Issue { key } => {
+                let generation = self.prefetch.clear();
+                let issue: Issue = self.client.get(
+                    &issue_path(&key)?,
+                    token,
+                    &[(
+                        "fields",
+                        "summary,status,priority,updated,description,assignee,reporter,issuetype,attachment,issuelinks",
+                    )],
+                )?;
+                self.prefetch.queue(
+                    generation,
+                    token,
+                    issue.fields.attachment.as_deref().unwrap_or_default(),
+                );
+                Ok(json!(issue))
+            }
+            Action::Permissions { key } => {
+                issue_path(&key)?;
+                self.client.get("mypermissions", token, &[
+                    ("issueKey", &key),
+                    ("permissions", "BROWSE_PROJECTS,CREATE_ISSUES,EDIT_ISSUES,TRANSITION_ISSUES,ASSIGN_ISSUES,ADD_COMMENTS,CREATE_ATTACHMENTS,WORK_ON_ISSUES,DELETE_ISSUES,LINK_ISSUES"),
+                ])
+            }
+            Action::EditFields { key } => {
+                self.client
+                    .get(&format!("{}/editmeta", issue_path(&key)?), token, &[])
+            }
+            Action::EditableValues { key, fields } => {
+                self.client
+                    .get(&issue_path(&key)?, token, &[("fields", &fields.join(","))])
+            }
+            Action::Edit { key, fields } => self.client.write(
+                reqwest::Method::PUT,
+                &issue_path(&key)?,
+                token,
+                json!({ "fields": fields }),
+            ),
+            Action::Transitions { key } => self.client.get(
+                &format!("{}/transitions", issue_path(&key)?),
+                token,
+                &[("expand", "transitions.fields")],
+            ),
+            Action::Transition {
+                key,
+                transition,
+                fields,
+            } => self.client.write(
+                reqwest::Method::POST,
+                &format!("{}/transitions", issue_path(&key)?),
+                token,
+                json!({ "transition": { "id": transition.to_string() }, "fields": fields }),
+            ),
+            Action::Comments { key, start } => self.client.get(
+                &format!("{}/comment", issue_path(&key)?),
+                token,
+                &[
+                    ("maxResults", "30"),
+                    ("startAt", &start.to_string()),
+                    ("orderBy", "-created"),
+                ],
+            ),
+            Action::AddComment { key, body } => self.client.write(
+                reqwest::Method::POST,
+                &format!("{}/comment", issue_path(&key)?),
+                token,
+                json!({ "body": body }),
+            ),
+            Action::Assign { key, name } => self.client.write(
+                reqwest::Method::PUT,
+                &format!("{}/assignee", issue_path(&key)?),
+                token,
+                json!({ "name": name }),
+            ),
+            Action::Assignable { key, name } => {
+                issue_path(&key)?;
+                self.client.get(
+                    "user/assignable/search",
+                    token,
+                    &[
+                        ("issueKey", &key),
+                        ("username", &name),
+                        ("maxResults", "30"),
+                    ],
+                )
+            }
+            Action::Projects => self.client.get("project", token, &[]),
+            Action::CreateTypes { project } => {
+                let path = format!("issue/createmeta/{project}/issuetypes");
+                match self.client.get(&path, token, &[("maxResults", "100")]) {
+                    Ok(data) => Ok(data),
+                    Err(error) if error == "Задача или адрес API недоступны." =>
+                    {
+                        let meta: Value = self.client.get(
+                            "issue/createmeta",
+                            token,
+                            &[("projectIds", &project.to_string())],
+                        )?;
+                        Ok(json!({ "issueTypes": meta["projects"][0]["issuetypes"] }))
+                    }
+                    Err(error) => Err(error),
+                }
+            }
+            Action::CreateFields {
+                project,
+                issue_type,
+            } => {
+                let path = format!("issue/createmeta/{project}/issuetypes/{issue_type}");
+                match self.client.get(&path, token, &[("maxResults", "200")]) {
+                    Ok(data) => Ok(data),
+                    Err(error) if error == "Задача или адрес API недоступны." =>
+                    {
+                        let meta: Value = self.client.get(
+                            "issue/createmeta",
+                            token,
+                            &[
+                                ("projectIds", &project.to_string()),
+                                ("issuetypeIds", &issue_type.to_string()),
+                                ("expand", "projects.issuetypes.fields"),
+                            ],
+                        )?;
+                        let fields = meta["projects"][0]["issuetypes"][0]["fields"]
+                            .as_object()
+                            .ok_or("Jira не вернула поля создания для этого проекта и типа.")?;
+                        Ok(json!({ "fields": fields }))
+                    }
+                    Err(error) => Err(error),
+                }
+            }
+            Action::Create {
+                project,
+                issue_type,
+                mut fields,
+            } => {
+                fields.insert("project".into(), json!({ "id": project.to_string() }));
+                fields.insert("issuetype".into(), json!({ "id": issue_type.to_string() }));
+                self.client.write(
+                    reqwest::Method::POST,
+                    "issue",
+                    token,
+                    json!({ "fields": fields }),
+                )
+            }
+            Action::Boards { start } => self.client.get_api(
+                "agile/1.0/board",
+                token,
+                &[("startAt", &start.to_string()), ("maxResults", "30")],
+            ),
+            Action::ApiAccess => {
+                let resources: [(&str, &str, &[(&str, &str)]); 5] = [
+                    ("Профиль", "api/2/myself", &[]),
+                    ("Проекты", "api/2/project", &[]),
+                    ("Доски", "agile/1.0/board", &[("maxResults", "1")]),
+                    (
+                        "Сервисные проекты",
+                        "servicedeskapi/servicedesk",
+                        &[("limit", "1")],
+                    ),
+                    ("Настройки вложений", "api/2/attachment/meta", &[]),
+                ];
+                let checks: Vec<_> = resources
+                    .into_iter()
+                    .map(|(label, path, query)| {
+                        let result = self.client.get_api::<Value>(path, token, query);
+                        let enabled = (path == "api/2/attachment/meta")
+                            .then(|| {
+                                result
+                                    .as_ref()
+                                    .ok()
+                                    .and_then(|value| value["enabled"].as_bool())
+                            })
+                            .flatten();
+                        json!({ "label": label, "error": result.err(), "enabled": enabled })
+                    })
+                    .collect();
+                Ok(json!(checks))
+            }
+            Action::Statuses => {
+                let statuses: Vec<StatusOption> = self.client.get("status", token, &[])?;
+                Ok(json!(statuses))
+            }
+            Action::BoardIssues { board, start, jql } => {
+                let mut query = vec![
+                    ("startAt", start.to_string()),
+                    ("maxResults", "30".into()),
+                    ("fields", FIELDS.into()),
+                ];
+                if let Some(jql) = jql.filter(|query| !query.is_empty()) {
+                    query.push(("jql", jql));
+                }
+                let query: Vec<_> = query
+                    .iter()
+                    .map(|(key, value)| (*key, value.as_str()))
+                    .collect();
+                let page: Page = self.client.get_api(
+                    &format!("agile/1.0/board/{board}/issue"),
+                    token,
+                    &query,
+                )?;
+                Ok(json!(page))
+            }
+            Action::Worklog {
+                key,
+                time_spent,
+                comment,
+            } => self.client.write(
+                reqwest::Method::POST,
+                &format!("{}/worklog", issue_path(&key)?),
+                token,
+                json!({ "timeSpent": time_spent, "comment": comment }),
+            ),
+            Action::Upload {
+                key,
+                filename,
+                encoded,
+            } => {
+                let path = issue_path(&key)?;
+                if filename.is_empty()
+                    || filename.len() > 1024
+                    || filename
+                        .chars()
+                        .any(|c| c.is_control() || c == '/' || c == '\\')
+                    || encoded.len() > MAX_ATTACHMENT.div_ceil(3) * 4
+                {
+                    return Err("Недопустимое имя файла или размер больше 8 МиБ.".into());
+                }
+                let bytes = STANDARD
+                    .decode(encoded)
+                    .map_err(|_| "Не удалось прочитать файл.")?;
+                if bytes.len() > MAX_ATTACHMENT {
+                    return Err("Размер файла больше 8 МиБ.".into());
+                }
+                let part = blocking::multipart::Part::bytes(bytes).file_name(filename);
+                let form = blocking::multipart::Form::new().part("file", part);
+                let request = self
+                    .client
+                    .0
+                    .post(format!("{API}api/2/{path}/attachments"))
+                    .header("X-Atlassian-Token", "no-check")
+                    .multipart(form);
+                self.client.send(request, token)?;
+                Ok(Value::Null)
+            }
+            Action::Download { attachment } | Action::OpenAttachment { attachment } => {
+                let open_file = matches!(action, Action::OpenAttachment { .. });
+                let (item, bytes) = match self.prefetch.get(attachment) {
+                    Some(file) => file,
+                    None => {
+                        let item: Attachment =
+                            self.client
+                                .get(&format!("attachment/{attachment}"), token, &[])?;
+                        if open_file && viewable_extension(&item.filename).is_none() {
+                            return Err("Для этого типа файла используйте скачивание.".into());
+                        }
+                        let bytes = self.client.attachment_bytes(&item, token, MAX_ATTACHMENT)?;
+                        (item, bytes)
+                    }
+                };
+                if open_file {
+                    #[cfg(any(target_os = "android", target_os = "ios"))]
+                    return Err("На телефоне используйте просмотр в приложении.".into());
+                    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+                    {
+                        let extension = viewable_extension(&item.filename)
+                            .ok_or("Для этого типа файла используйте скачивание.")?;
+                        let folder = tempfile::Builder::new()
+                            .prefix("jira-desk-")
+                            .tempdir()
+                            .map_err(|_| "Не удалось подготовить временную папку.")?;
+                        let file = folder.path().join(format!("attachment.{extension}"));
+                        std::fs::write(&file, bytes)
+                            .map_err(|_| "Не удалось сохранить временную копию.")?;
+                        open::that_detached(&file)
+                            .map_err(|_| "Не удалось запустить программу для этого типа файла.")?;
+                        self.opened_files.push(folder);
+                        return Ok(Value::Null);
+                    }
+                }
+                Ok(json!({ "encoded": STANDARD.encode(bytes), "filename": item.filename }))
+            }
+            Action::LinkTypes => self.client.get("issueLinkType", token, &[]),
+            Action::CreateLink {
+                key,
+                other,
+                link_type,
+                reverse,
+            } => {
+                issue_path(&key)?;
+                issue_path(&other)?;
+                if key.eq_ignore_ascii_case(&other) {
+                    return Err("Нельзя связать задачу с самой собой.".into());
+                }
+                let (outward, inward) = if reverse { (other, key) } else { (key, other) };
+                self.client.write(
+                    reqwest::Method::POST,
+                    "issueLink",
+                    token,
+                    json!({
+                        "type": { "id": link_type.to_string() },
+                        "outwardIssue": { "key": outward },
+                        "inwardIssue": { "key": inward }
+                    }),
+                )
+            }
+            _ => unreachable!(),
+        }
+    }
+}
+
+fn viewable_extension(filename: &str) -> Option<String> {
+    let extension = std::path::Path::new(filename)
+        .extension()?
+        .to_str()?
+        .to_ascii_lowercase();
+    match extension.as_str() {
+        "pdf" | "docx" | "xlsx" | "pptx" | "odt" | "ods" | "odp" | "tif" | "tiff" | "csv"
+        | "rtf" | "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "txt" | "log" | "md" => {
+            Some(extension)
+        }
+        _ => None,
+    }
+}
+
+fn issue_path(key: &str) -> Result<String, String> {
+    if valid_key(key) {
+        Ok(format!("issue/{key}"))
+    } else {
+        Err("Некорректный ключ задачи.".into())
+    }
+}
+
+fn valid_key(key: &str) -> bool {
+    let Some((project, number)) = key.split_once('-') else {
+        return false;
+    };
+    key.len() <= 128
+        && project.starts_with(|c: char| c.is_ascii_alphabetic())
+        && project
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        && !number.is_empty()
+        && number.bytes().all(|b| b.is_ascii_digit())
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Account {
+    display_name: String,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Page {
+    start_at: u64,
+    max_results: u64,
+    total: u64,
+    issues: Vec<Issue>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Issue {
+    key: String,
+    fields: Fields,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Fields {
+    summary: String,
+    status: Option<Named>,
+    priority: Option<Named>,
+    updated: Option<String>,
+    description: Option<String>,
+    assignee: Option<Person>,
+    reporter: Option<Person>,
+    issuetype: Option<Named>,
+    attachment: Option<Vec<Attachment>>,
+    issuelinks: Option<Vec<Value>>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+struct Attachment {
+    id: String,
+    filename: String,
+    size: u64,
+    #[serde(skip_serializing)]
+    content: String,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Named {
+    name: String,
+}
+
+#[derive(Serialize, Deserialize)]
+struct StatusOption {
+    id: String,
+    name: String,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Person {
+    display_name: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_viewable_attachment_types_are_opened() {
+        assert_eq!(viewable_extension("example.PDF").as_deref(), Some("pdf"));
+        for filename in [
+            "example.pdf.exe",
+            "script.bat",
+            "shortcut.url",
+            "image.svg",
+            "document.docm",
+        ] {
+            assert_eq!(viewable_extension(filename), None);
+        }
+    }
+
+    #[test]
+    fn issue_keys_cannot_change_the_api_path() {
+        assert!(valid_key("DX_2-123"));
+        for key in [
+            "../myself",
+            "DX-1/../myself",
+            "DX-1?fields=secret",
+            "DX-",
+            "DX-1-2",
+        ] {
+            assert!(!valid_key(key));
+        }
+    }
+
+    #[test]
+    fn search_accepts_omitted_and_null_fields() {
+        let page: Page = serde_json::from_str(
+            r#"{"startAt":0,"maxResults":30,"total":1,"issues":[{"key":"DX-1","fields":{"summary":"Example","priority":null}}]}"#,
+        ).unwrap();
+        assert_eq!(page.issues[0].fields.summary, "Example");
+        assert!(page.issues[0].fields.description.is_none());
+    }
+}

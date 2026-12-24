@@ -1,0 +1,944 @@
+"use strict";
+
+const el = id => document.getElementById(id);
+const pending = new Map();
+let sequence = 0;
+let session = 0;
+let issueRequest = 0;
+let currentPage = null;
+let selected = null;
+let listMode = {};
+let listRequest = 0;
+let filterSettings = { assignee: "mine", statuses: [], projects: ["ICSKZ", "PB", "PS", "SUP"], priority: "" };
+let statusOptions = null;
+let sortMode = "";
+const defaultJql = "assignee = currentUser() ORDER BY updated DESC, key DESC";
+const sortOptions = [
+  ["key", "Ключ задачи — от большего к меньшему", "key DESC"],
+  ["project", "По проекту", "project ASC, key DESC"],
+  ["created", "По дате создания — новые сначала", "created DESC, key DESC"],
+  ["updated", "По дате обновления — новые сначала", "updated DESC, key DESC"],
+];
+const projectOptions = [
+  ["DCS", "Dataflot Customer Service"], ["ICSKZ", "Informatica Customer Service"],
+  ["PB", "PASHA Bank Support"], ["PS", "Professional Services"], ["SUP", "Support Internal"],
+  ["AH", "Admin Help"], ["BS", "Business Support"], ["CE", "Corporate Event"],
+  ["ICS", "Customer Service"], ["DP", "Dataflot PreSale"], ["IA", "Internal Administrative"],
+  ["ID", "Internal Development"], ["MCS", "Mayak Customer Service"], ["FMT", "Plus7 FormIT"],
+  ["SCAN", "Plus7 Metadata Scanners Management"], ["PD", "Product Development"],
+  ["SCS", "Selena Customer Service"],
+];
+
+window.receiveJira = reply => {
+  const callback = pending.get(reply.id);
+  if (callback) {
+    pending.delete(reply.id);
+    callback(reply);
+  }
+};
+
+function request(action, parameters = {}) {
+  return new Promise(resolve => {
+    const id = ++sequence;
+    pending.set(id, resolve);
+    try {
+      const payload = { id, action, ...parameters };
+      if (window.__TAURI__) {
+        window.__TAURI__.core.invoke("jira_request", { request: payload })
+          .then(window.receiveJira, () => window.receiveJira({ id, error: "Не удалось выполнить запрос." }));
+      } else {
+        window.ipc.postMessage(JSON.stringify(payload));
+      }
+    } catch {
+      pending.delete(id);
+      resolve({ error: "Не удалось отправить запрос из приложения." });
+    }
+  });
+}
+
+function status(id, message = "", error = false) {
+  const node = el(id);
+  node.textContent = message;
+  node.hidden = !message;
+  node.classList.toggle("error", error);
+}
+
+el("connect").onsubmit = async event => {
+  event.preventDefault();
+  const button = el("connect-button");
+  const input = el("token");
+  if (button.disabled) return;
+  button.disabled = input.disabled = true;
+  button.textContent = "Подключение…";
+  status("login-error");
+  const response = request("connect", { token: input.value });
+  input.value = "";
+  const { data, error } = await response;
+  button.disabled = input.disabled = false;
+  button.textContent = "Подключиться";
+  if (error) {
+    status("login-error", error, true);
+    input.focus();
+    return;
+  }
+  el("name").textContent = data.displayName;
+  el("login").hidden = true;
+  el("account").hidden = el("workspace").hidden = false;
+  el("navigation").hidden = false;
+  loadPage(0);
+};
+
+el("logout").onclick = () => {
+  session++;
+  issueRequest++;
+  currentPage = selected = null;
+  statusOptions = null;
+  sortMode = "";
+  el("sort").textContent = "Сортировка";
+  el("workspace").classList.remove("detail-open");
+  listMode = {};
+  el("list-title").textContent = "Мои задачи";
+  el("jql").value = "";
+  el("navigation").hidden = true;
+  el("operation").close();
+  el("workspace").hidden = el("account").hidden = true;
+  el("name").textContent = "";
+  el("tasks").replaceChildren();
+  el("range").textContent = "";
+  el("issue").hidden = true;
+  el("metadata").replaceChildren();
+  el("card-file-list").replaceChildren();
+  for (const id of ["issue-key", "summary", "description"]) el(id).textContent = "";
+  status("detail-message", "Выберите задачу из списка.");
+  request("disconnect");
+  el("login").hidden = false;
+  el("token").focus();
+};
+
+function controls(loading) {
+  el("refresh").disabled = loading;
+  el("prev").disabled = loading || !currentPage || currentPage.startAt === 0;
+  el("next").disabled = loading || !currentPage ||
+    currentPage.issues.length === 0 ||
+    currentPage.startAt + currentPage.issues.length >= currentPage.total;
+}
+
+async function loadPage(start) {
+  const generation = session;
+  const serial = ++listRequest;
+  controls(true);
+  status("list-message", "Загрузка задач…");
+  const source = listMode.jql ?? (listMode.board ? "" : defaultJql);
+  const jql = sortMode ? sortedQuery(source, sortMode) : source;
+  const { data, error } = await request(listMode.board ? "board_issues" : "list", { start, ...listMode, jql });
+  if (session !== generation || serial !== listRequest) return;
+  if (error) {
+    status("list-message", error, true);
+    controls(false);
+    return;
+  }
+  if (start > 0 && data.issues.length === 0 && start >= data.total) {
+    loadPage(0);
+    return;
+  }
+  currentPage = data;
+  el("tasks").replaceChildren(...data.issues.map(taskButton));
+  const end = data.startAt + data.issues.length;
+  el("range").textContent = data.issues.length ? `${data.startAt + 1}–${end} из ${data.total}` : "";
+  status("list-message", data.issues.length ? "" : "Задачи не найдены.");
+  controls(false);
+}
+
+el("refresh").onclick = () => {
+  loadPage(currentPage?.startAt ?? 0);
+  if (selected) loadIssue(selected, false);
+};
+el("prev").onclick = () => loadPage(Math.max(0, currentPage.startAt - currentPage.maxResults));
+el("next").onclick = () => loadPage(currentPage.startAt + currentPage.issues.length);
+
+function taskButton({ key, fields }) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.dataset.key = key;
+  button.setAttribute("aria-pressed", String(key === selected));
+
+  const line = document.createElement("span");
+  line.className = "issue-meta";
+  const identifier = document.createElement("span");
+  identifier.className = "key";
+  identifier.textContent = key;
+  const state = document.createElement("span");
+  state.textContent = fields.status?.name ?? "";
+  line.append(identifier, state);
+  button.append(line, document.createTextNode(fields.summary));
+  button.onclick = () => loadIssue(key);
+  return button;
+}
+
+async function loadIssue(key, focus = true) {
+  const generation = ++issueRequest;
+  selected = key;
+  el("workspace").classList.add("detail-open");
+  for (const button of el("tasks").children) {
+    button.setAttribute("aria-pressed", String(button.dataset.key === key));
+  }
+  el("issue").hidden = true;
+  status("detail-message", `Загрузка ${key}…`);
+  const { data, error } = await request("issue", { key });
+  if (generation !== issueRequest) return;
+  if (error) {
+    status("detail-message", error, true);
+    return;
+  }
+
+  const { fields } = data;
+  el("issue-key").textContent = data.key;
+  el("summary").textContent = fields.summary;
+  el("description").textContent = fields.description?.trim() || "Описание отсутствует.";
+  const when = new Date(fields.updated ?? "");
+  const rows = [
+    ["Статус", fields.status?.name],
+    ["Приоритет", fields.priority?.name],
+    ["Тип", fields.issuetype?.name],
+    ["Исполнитель", fields.assignee?.displayName],
+    ["Автор", fields.reporter?.displayName],
+    ["Обновлена", Number.isNaN(when.getTime()) ? fields.updated : when.toLocaleString("ru-RU")],
+  ];
+  el("metadata").replaceChildren();
+  for (const [label, value] of rows) {
+    if (!value) continue;
+    const term = document.createElement("dt");
+    const definition = document.createElement("dd");
+    term.textContent = label;
+    definition.textContent = value;
+    el("metadata").append(term, definition);
+  }
+  status("detail-message");
+  el("issue").hidden = false;
+  renderCardFiles(data);
+  renderActions(data);
+  el("detail").scrollTop = 0;
+  if (focus) el("summary").focus();
+}
+
+el("back-to-list").onclick = () => el("workspace").classList.remove("detail-open");
+
+function setList(title, mode) {
+  listMode = mode;
+  currentPage = null;
+  el("list-title").textContent = title;
+  el("workspace").classList.remove("detail-open");
+  el("filters").textContent = mode.jql && filterSettings.statuses.length ? `Фильтры · ${filterSettings.statuses.length}` : "Фильтры";
+  el("range").textContent = "";
+  el("tasks").replaceChildren();
+  loadPage(0);
+}
+
+el("mine").onclick = () => setList("Мои задачи", {});
+el("sort").onclick = () => operation("Сортировка задач", () => {
+  for (const [id, label] of sortOptions) {
+    const row = document.createElement("p");
+    const choice = button(label, () => {
+      sortMode = id;
+      el("sort").textContent = "Сортировка ✓";
+      dialog.close();
+      setList(el("list-title").textContent, listMode);
+    });
+    choice.setAttribute("aria-pressed", String(sortMode === id));
+    row.append(choice);
+    operationBody.append(row);
+  }
+  operationBody.append(button("Как в запросе Jira", () => {
+    sortMode = "";
+    el("sort").textContent = "Сортировка";
+    dialog.close();
+    setList(el("list-title").textContent, listMode);
+  }));
+});
+
+function sortedQuery(jql, mode) {
+  const order = sortOptions.find(([id]) => id === mode)?.[2];
+  if (!order) return jql;
+  const tokens = /"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\bORDER\s+BY\b/gi;
+  for (const match of jql.matchAll(tokens)) {
+    if (/^ORDER/i.test(match[0])) return jql.slice(0, match.index).trimEnd() + " ORDER BY " + order;
+  }
+  return (jql.trim() ? jql.trim() + " " : "") + "ORDER BY " + order;
+}
+
+el("filters").onclick = () => operation("Фильтры списка задач", async (run, active, fail) => {
+  const checked = new Set(filterSettings.statuses);
+  const checkedProjects = new Set(filterSettings.projects);
+  const { form, submit } = formWithSave(operationBody, "Применить", () => {
+    filterSettings = {
+      assignee: assignee.value, statuses: [...checked], projects: [...checkedProjects],
+      priority: priority.value.trim(),
+    };
+    dialog.close();
+    setList("Задачи по фильтру", { jql: filterQuery(filterSettings) });
+  }, fail);
+  const options = (label, items, value) => {
+    const input = document.createElement("select");
+    for (const [key, text] of items) {
+      const option = document.createElement("option");
+      option.value = key;
+      option.textContent = text;
+      input.append(option);
+    }
+    input.value = value;
+    return control(form, label, input);
+  };
+  const assignee = options("Исполнитель", [
+    ["mine", "Назначено мне"], ["any", "Любой"], ["unassigned", "Без исполнителя"],
+  ], filterSettings.assignee);
+  const statusField = document.createElement("fieldset");
+  const legend = document.createElement("legend");
+  legend.textContent = "Статусы задач";
+  const statusList = document.createElement("div");
+  statusList.className = "status-options";
+  statusList.textContent = "Загрузка статусов Jira…";
+  statusField.append(legend, statusList);
+  form.append(statusField);
+  const projectField = document.createElement("fieldset");
+  const projectLegend = document.createElement("legend");
+  projectLegend.textContent = "Проекты";
+  const projectList = document.createElement("div");
+  projectList.className = "status-options";
+  projectField.append(projectLegend, projectList);
+  form.append(projectField);
+  function showProjects(projects) {
+    projectList.replaceChildren();
+    for (const [key, name] of projects) {
+      const checkbox = document.createElement("input");
+      checkbox.type = "checkbox";
+      checkbox.checked = checkedProjects.has(key);
+      checkbox.onchange = () => checkbox.checked ? checkedProjects.add(key) : checkedProjects.delete(key);
+      control(projectList, `${name} (${key})`, checkbox);
+    }
+  }
+  showProjects(projectOptions);
+  projectField.append(button("Все проекты", () => {
+    checkedProjects.clear();
+    for (const item of projectList.querySelectorAll("input")) item.checked = false;
+  }));
+  const priority = control(form, "Название приоритета", document.createElement("input"));
+  priority.maxLength = 100;
+  priority.placeholder = "Любой приоритет";
+  priority.value = filterSettings.priority;
+  form.append(submit, button("Сбросить", () => {
+    assignee.value = "mine";
+    checked.clear();
+    checkedProjects.clear();
+    priority.value = "";
+    form.requestSubmit(submit);
+  }));
+  run("projects").then(projects => {
+    if (!active() || !Array.isArray(projects)) return;
+    const merged = new Map(projectOptions);
+    for (const { key, name } of projects) {
+      if (key && name) merged.set(key, name);
+    }
+    showProjects(merged);
+  }).catch(() => {});
+  try {
+    const statuses = statusOptions ?? await run("statuses");
+    if (!active()) return;
+    statusOptions = statuses;
+    const rows = statuses.filter(status => /^\d+$/.test(status.id))
+      .sort((left, right) => left.name.localeCompare(right.name, "ru"));
+    statusList.replaceChildren();
+    for (const status of rows) {
+      const checkbox = document.createElement("input");
+      checkbox.type = "checkbox";
+      checkbox.checked = checked.has(status.id);
+      checkbox.onchange = () => checkbox.checked ? checked.add(status.id) : checked.delete(status.id);
+      control(statusList, status.name, checkbox);
+    }
+    if (!rows.length) statusList.textContent = "Jira не вернула список статусов.";
+  } catch (error) {
+    statusList.textContent = "Не удалось загрузить статусы.";
+    fail(error);
+  }
+});
+
+function filterQuery(filters) {
+  const escape = value => '"' + value.replace(/[\\"]/g, char => "\\" + char) + '"';
+  const terms = [];
+  if (filters.assignee === "mine") terms.push("assignee = currentUser()");
+  if (filters.assignee === "unassigned") terms.push("assignee IS EMPTY");
+  const statuses = filters.statuses.filter(id => /^\d+$/.test(id));
+  if (statuses.length) terms.push("status in (" + statuses.join(", ") + ")");
+  if (filters.projects.length) terms.push("project in (" + filters.projects.map(escape).join(", ") + ")");
+  if (filters.priority) terms.push("priority = " + escape(filters.priority));
+  return (terms.length ? terms.join(" AND ") + " " : "") + "ORDER BY updated DESC, key DESC";
+}
+el("query").onsubmit = event => {
+  event.preventDefault();
+  const value = el("jql").value.trim();
+  if (/^[a-z][a-z0-9_]*-\d+$/i.test(value)) loadIssue(value.toUpperCase());
+  else if (value) setList("Результаты поиска", { jql: value });
+};
+
+function button(label, run) {
+  const node = document.createElement("button");
+  node.type = "button";
+  node.textContent = label;
+  node.onclick = run;
+  return node;
+}
+
+const dialog = el("operation");
+const operationBody = el("operation-body");
+let operationId = 0;
+dialog.addEventListener("close", () => operationId++);
+el("operation-close").onclick = () => dialog.close();
+
+function operation(title, render) {
+  const id = ++operationId;
+  el("operation-title").textContent = title;
+  operationBody.replaceChildren();
+  status("operation-error");
+  if (!dialog.open) dialog.showModal();
+  const active = () => dialog.open && operationId === id;
+  const run = async (action, args) => {
+    const result = await request(action, args);
+    if (!active()) return;
+    if (result.error) throw new Error(result.error);
+    return result.data;
+  };
+  const fail = error => { if (active()) status("operation-error", error.message, true); };
+  Promise.resolve().then(() => render(run, active, fail)).catch(fail);
+}
+
+function control(parent, label, node) {
+  const wrapper = document.createElement("label");
+  wrapper.append(document.createTextNode(label), node);
+  parent.append(wrapper);
+  return node;
+}
+
+function select(values, label = entry => entry.name) {
+  const node = document.createElement("select");
+  values.forEach((value, index) => {
+    const option = document.createElement("option");
+    option.value = String(index);
+    option.textContent = label(value);
+    node.append(option);
+  });
+  node.disabled = values.length === 0;
+  return node;
+}
+
+function formWithSave(container, caption, save, fail) {
+  const form = document.createElement("form");
+  const submit = document.createElement("button");
+  submit.className = "primary";
+  submit.textContent = caption;
+  container.append(form);
+  form.onsubmit = async event => {
+    event.preventDefault();
+    if (submit.disabled) return;
+    submit.disabled = true;
+    el("operation-close").disabled = true;
+    status("operation-error");
+    try {
+      await save();
+    } catch (error) {
+      fail(error);
+    } finally {
+      submit.disabled = false;
+      el("operation-close").disabled = false;
+    }
+  };
+  return { form, submit };
+}
+
+dialog.addEventListener("cancel", event => {
+  if (el("operation-close").disabled) event.preventDefault();
+});
+
+function fieldValue(value) {
+  if (value && typeof value === "object") return JSON.stringify(value);
+  return value == null ? "" : String(value);
+}
+
+function fieldControls(form, definitions, existing = {}) {
+  const readers = [];
+  for (const [key, field] of Object.entries(definitions)) {
+    if (key === "project" || key === "issuetype") continue;
+    if (field.operations && !field.operations.includes("set")) continue;
+    const schema = field.schema ?? {};
+    const choices = field.allowedValues ?? [];
+    const initial = existing[key] ?? field.defaultValue;
+    const isArray = schema.type === "array";
+    let node, read;
+    if (choices.length && !choices.some(choice => choice?.children?.length)) {
+      node = select(choices, choice => choice?.name ?? choice?.value ?? String(choice));
+      const wire = choice => {
+        if (choice === null || typeof choice !== "object") return choice;
+        if (schema.type === "user") return { name: choice.name };
+        return choice.id != null ? { id: String(choice.id) } : { value: choice.value };
+      };
+      const identity = choice => String(choice?.id ?? choice?.name ?? choice?.value ?? choice);
+      node.multiple = isArray;
+      if (!isArray) {
+        const empty = document.createElement("option");
+        empty.value = "";
+        empty.textContent = "Выберите…";
+        node.prepend(empty);
+        node.value = "";
+      }
+      const defaults = Array.isArray(initial) ? initial : [initial];
+      for (const option of node.options) {
+        if (option.value !== "") option.selected = defaults.some(value => value != null && identity(value) === identity(choices[Number(option.value)]));
+      }
+      read = () => isArray
+        ? Array.from(node.selectedOptions, option => wire(choices[Number(option.value)]))
+        : node.value === "" ? null : wire(choices[Number(node.value)]);
+    } else {
+      const plain = schema.type === "string" || !schema.type;
+      const numeric = schema.type === "number";
+      const user = schema.type === "user";
+      const date = schema.type === "date";
+      const labels = isArray && schema.items === "string";
+      const structured = !plain && !numeric && !user && !date && !labels;
+      node = document.createElement((plain && key === "description") || structured ? "textarea" : "input");
+      if (node.tagName === "INPUT" && numeric) { node.type = "number"; node.step = "any"; }
+      if (node.tagName === "INPUT" && date) node.type = "date";
+      if (structured) node.placeholder = "Значение в формате JSON";
+      if (user) node.placeholder = "Имя пользователя Jira";
+      if (labels) node.placeholder = "Через запятую";
+      node.value = user ? initial?.name ?? "" : labels && Array.isArray(initial) ? initial.join(", ") : fieldValue(initial);
+      read = () => {
+        const text = node.value.trim();
+        if (!text) return plain ? "" : labels ? [] : null;
+        if (numeric) return Number(text);
+        if (user) return { name: text };
+        if (labels) return text.split(",").map(part => part.trim()).filter(Boolean);
+        if (!structured) return node.value;
+        try { return JSON.parse(text); } catch { throw new Error(`${field.name ?? key}: проверьте JSON.`); }
+      };
+    }
+    node.required = Boolean(field.required && !field.hasDefaultValue && !(key in existing));
+    control(form, field.name ?? key, node);
+    const original = node.multiple ? Array.from(node.selectedOptions, option => option.value).join(",") : node.value;
+    readers.push(fields => {
+      const value = node.multiple ? Array.from(node.selectedOptions, option => option.value).join(",") : node.value;
+      if (value !== original || (!(key in existing) && (value !== "" || node.required))) fields[key] = read();
+    });
+  }
+  return () => {
+    const fields = {};
+    readers.forEach(read => read(fields));
+    return fields;
+  };
+}
+
+const permissionLabels = {
+  BROWSE_PROJECTS:"Просмотр", CREATE_ISSUES:"Создание задач", EDIT_ISSUES:"Редактирование",
+  TRANSITION_ISSUES:"Смена статуса", ASSIGN_ISSUES:"Назначение исполнителя",
+  ADD_COMMENTS:"Добавление комментариев", CREATE_ATTACHMENTS:"Добавление вложений",
+  WORK_ON_ISSUES:"Учёт времени", DELETE_ISSUES:"Удаление задач", LINK_ISSUES:"Связи задач",
+};
+
+function permissionPanel(key) {
+  operation(`Права для ${key}`, async (run, active) => {
+    const data = await run("permissions", { key });
+    if (!active()) return;
+    for (const [id, label] of Object.entries(permissionLabels)) {
+      const row = document.createElement("p");
+      const value = data.permissions?.[id]?.havePermission;
+      row.textContent = `${label} — ${value === true ? "разрешено" : value === false ? "запрещено" : "нет данных"}`;
+      operationBody.append(row);
+    }
+  });
+}
+
+function saved(key) {
+  dialog.close();
+  loadPage(currentPage?.startAt ?? 0);
+  loadIssue(key, false);
+}
+
+async function renderActions(issue) {
+  const { key } = issue;
+  const serial = issueRequest;
+  const target = el("issue-actions");
+  target.replaceChildren(
+    button("Права в Jira", () => permissionPanel(key)),
+    button("Комментарии", () => comments(key, false)),
+    button("Вложения", () => attachments(issue, false)),
+    button("Связи задач", () => issueLinks(issue, false)),
+  );
+  status("action-message", "Проверка прав…");
+  const { data, error } = await request("permissions", { key });
+  if (serial !== issueRequest) return;
+  status("action-message", error || "", Boolean(error));
+  if (!data) return;
+  const can = id => data.permissions?.[id]?.havePermission === true;
+  target.children[1].onclick = () => comments(key, can("ADD_COMMENTS"));
+  target.children[2].onclick = () => attachments(issue, can("CREATE_ATTACHMENTS"));
+  target.children[3].onclick = () => issueLinks(issue, can("LINK_ISSUES"));
+  if (can("EDIT_ISSUES")) target.append(button("Редактировать", () => editIssue(issue)));
+  if (can("TRANSITION_ISSUES")) target.append(button("Сменить статус", () => transitionIssue(key)));
+  if (can("ASSIGN_ISSUES")) target.append(button("Назначить", () => assignment(key)));
+  if (can("WORK_ON_ISSUES")) target.append(button("Записать время", () => worklog(key)));
+}
+
+function issueLinks(issue, canLink) {
+  operation(`Связи задачи ${issue.key}`, async (run, active, fail) => {
+    for (const link of issue.fields.issuelinks ?? []) {
+      const other = link.outwardIssue ?? link.inwardIssue;
+      if (!other?.key) continue;
+      const relation = link.outwardIssue ? link.type?.outward : link.type?.inward;
+      const row = document.createElement("p");
+      row.append(button(`${relation ?? "Связь"} · ${other.key}`, () => {
+        dialog.close();
+        loadIssue(other.key);
+      }));
+      operationBody.append(row);
+    }
+    if (!canLink) return;
+    const data = await run("link_types");
+    if (!active()) return;
+    const options = (data.issueLinkTypes ?? []).flatMap(type => [
+      { id: Number(type.id), reverse: false, name: type.outward },
+      { id: Number(type.id), reverse: true, name: type.inward },
+    ]);
+    if (!options.length) return;
+    const { form, submit } = formWithSave(operationBody, "Создать связь", async () => {
+      const chosen = options[choice.value];
+      await run("create_link", {
+        key: issue.key, other: other.value.trim().toUpperCase(),
+        link_type: chosen.id, reverse: chosen.reverse,
+      });
+      if (active()) saved(issue.key);
+    }, fail);
+    const choice = control(form, "Тип связи", select(options));
+    const other = control(form, "Ключ связанной задачи", document.createElement("input"));
+    other.required = true;
+    form.append(submit);
+  });
+}
+
+function renderCardFiles(issue) {
+  const generation = issueRequest;
+  const active = () => issueRequest === generation;
+  const files = issue.fields.attachment ?? [];
+  el("card-files").hidden = !files.length;
+  status("file-message");
+  el("card-file-list").replaceChildren(...files.map(file => fileRow(
+    file, async (action, args) => {
+      const reply = await request(action, args);
+      if (reply.error) throw new Error(reply.error);
+      return reply.data;
+    },
+    active,
+    error => { if (active()) status("file-message", error.message, true); },
+  )));
+}
+
+function fileRow(file, run, active, fail) {
+  const row = document.createElement("div");
+  row.className = "file-row";
+  const name = document.createElement("span");
+  name.className = "file-name";
+  name.textContent = `${file.filename} · ${Math.ceil(file.size / 1024)} КиБ`;
+  row.append(name);
+  const args = { attachment: Number(file.id) };
+  const tooLarge = file.size > 8 * 1024 * 1024;
+  const viewable = /\.(pdf|docx|xlsx|pptx|odt|ods|odp|tif|tiff|csv|rtf|png|jpg|jpeg|gif|webp|bmp|txt|log|md)$/i.test(file.filename);
+  function fileButton(label, action, done) {
+    const control = button(label, async () => {
+      control.disabled = true;
+      const previous = control.textContent;
+      control.textContent = "Загрузка…";
+      try {
+        const data = await run(action, args);
+        if (active() && done) done(data);
+      } catch (error) { fail(error); }
+      finally { control.textContent = previous; control.disabled = tooLarge; }
+    });
+    control.disabled = tooLarge;
+    control.setAttribute("aria-label", label + " " + file.filename);
+    row.append(control);
+  }
+  if (document.body.classList.contains("mobile-client")) {
+    const image = /\.(png|jpe?g|gif|webp|bmp)$/i.test(file.filename);
+    const text = /\.(txt|log|md|csv)$/i.test(file.filename);
+    if (image || text) {
+      fileButton("Просмотр", "download", data => {
+        operation(data.filename, () => {
+          const bytes = Uint8Array.from(atob(data.encoded), character => character.charCodeAt(0));
+          if (text) {
+            const preview = document.createElement("pre");
+            preview.className = "attachment-text";
+            preview.textContent = new TextDecoder().decode(bytes);
+            operationBody.append(preview);
+            return;
+          }
+          const suffix = data.filename.split(".").at(-1).toLowerCase();
+          const type = suffix === "jpg" ? "jpeg" : suffix;
+          const url = URL.createObjectURL(new Blob([bytes], { type: "image/" + type }));
+          const preview = document.createElement("img");
+          preview.alt = data.filename;
+          preview.src = url;
+          dialog.addEventListener("close", () => URL.revokeObjectURL(url), { once: true });
+          operationBody.append(preview);
+        });
+      });
+    }
+  } else if (viewable) {
+    fileButton("Открыть", "open_attachment");
+  }
+  fileButton("Скачать", "download", data => {
+    const bytes = Uint8Array.from(atob(data.encoded), character => character.charCodeAt(0));
+    const url = URL.createObjectURL(new Blob([bytes], { type: "application/octet-stream" }));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = data.filename;
+    row.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+  });
+  if (tooLarge) {
+    const note = document.createElement("small");
+    note.textContent = "Файл превышает лимит клиента 8 МиБ.";
+    row.append(note);
+  }
+  return row;
+}
+
+function attachments(issue, canUpload) {
+  operation(`Вложения к ${issue.key}`, (run, active, fail) => {
+    const files = issue.fields.attachment ?? [];
+    operationBody.append(...files.map(file => fileRow(file, run, active, fail)));
+    const hint = document.createElement("p");
+    hint.textContent = files.length ? "Лимит клиента — 8 МиБ на файл." : "Вложений нет. Лимит клиента — 8 МиБ на файл.";
+    operationBody.append(hint);
+    if (!canUpload) return;
+    const { form, submit } = formWithSave(operationBody, "Прикрепить файл", async () => {
+      const file = picker.files[0];
+      if (!file || file.size > 8 * 1024 * 1024) throw new Error("Выберите файл размером до 8 МиБ.");
+      const data = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result);
+        reader.onerror = () => reject(new Error("Не удалось прочитать файл."));
+        reader.readAsDataURL(file);
+      });
+      await run("upload", { key: issue.key, filename: file.name, encoded: data.slice(data.indexOf(",") + 1) });
+      if (active()) saved(issue.key);
+    }, fail);
+    const picker = control(form, "Добавить вложение", document.createElement("input"));
+    picker.type = "file";
+    picker.required = true;
+    form.append(submit);
+  });
+}
+
+function editIssue({ key }) {
+  operation(`Редактирование ${key}`, async (run, active, fail) => {
+    const meta = await run("edit_fields", { key });
+    if (!active()) return;
+    const definitions = meta.fields ?? {};
+    const current = await run("editable_values", { key, fields: Object.keys(definitions) });
+    if (!active()) return;
+    const { form, submit } = formWithSave(operationBody, "Сохранить", async () => {
+      const fields = read();
+      if (!Object.keys(fields).length) throw new Error("Измените хотя бы одно поле.");
+      await run("edit", { key, fields });
+      if (active()) saved(key);
+    }, fail);
+    const read = fieldControls(form, definitions, current.fields ?? {});
+    form.append(submit);
+  });
+}
+
+function transitionIssue(key) {
+  operation(`Смена статуса ${key}`, async (run, active, fail) => {
+    const data = await run("transitions", { key });
+    if (!active()) return;
+    const values = data.transitions ?? [];
+    if (!values.length) { operationBody.textContent = "Jira не вернула доступных переходов."; return; }
+    const { form, submit } = formWithSave(operationBody, "Применить переход", async () => {
+      const transition = Number(values[choice.value].id);
+      await run("transition", { key, transition, fields: read() });
+      if (active()) saved(key);
+    }, fail);
+    const choice = control(form, "Переход", select(values, value => `${value.name} → ${value.to?.name ?? "—"}`));
+    const fields = document.createElement("div");
+    form.append(fields, submit);
+    let read;
+    choice.onchange = () => {
+      fields.replaceChildren();
+      read = fieldControls(fields, values[choice.value].fields ?? {});
+    };
+    choice.onchange();
+  });
+}
+
+function comments(key, canAdd) {
+  operation(`Комментарии к ${key}`, async (run, active, fail) => {
+    const listing = document.createElement("div");
+    operationBody.append(listing);
+    async function load(start) {
+      listing.textContent = "Загрузка…";
+      const data = await run("comments", { key, start });
+      if (!active()) return;
+      listing.replaceChildren();
+      for (const item of data.comments ?? []) {
+        const entry = document.createElement("article");
+        const author = document.createElement("strong");
+        author.textContent = item.author?.displayName ?? "Пользователь Jira";
+        entry.append(author, document.createTextNode(`\n${item.body ?? ""}`));
+        listing.append(entry);
+      }
+      if (!data.comments?.length) listing.textContent = "Комментариев нет.";
+      const end = data.startAt + (data.comments?.length ?? 0);
+      if (start > 0) listing.append(button("Назад", () => load(Math.max(0, start - data.maxResults)).catch(fail)));
+      if (end > start && end < data.total) listing.append(button("Далее", () => load(end).catch(fail)));
+    }
+    if (canAdd) {
+      const { form, submit } = formWithSave(operationBody, "Добавить комментарий", async () => {
+        if (!body.value.trim()) throw new Error("Введите комментарий.");
+        await run("add_comment", { key, body: body.value });
+        if (!active()) return;
+        body.value = "";
+        await load(0);
+      }, fail);
+      const body = control(form, "Новый комментарий", document.createElement("textarea"));
+      body.required = true;
+      form.append(submit);
+    }
+    await load(0);
+  });
+}
+
+function assignment(key) {
+  operation(`Исполнитель ${key}`, (run, active, fail) => {
+    let users = [];
+    const search = document.createElement("input");
+    control(operationBody, "Имя или логин", search);
+    const choices = document.createElement("div");
+    operationBody.append(button("Найти пользователей", async () => {
+      const term = search.value.trim();
+      if (!term) return;
+      try {
+        const result = await run("assignable", { key, name: term });
+        if (active()) render(result);
+      } catch (error) { fail(error); }
+    }), choices);
+    function render(result) {
+      users = [{ name: null, displayName: "Без исполнителя" }, ...result.filter(user => user.name)];
+      choices.replaceChildren();
+      const { form, submit } = formWithSave(choices, "Назначить", async () => {
+        await run("assign", { key, name: users[choice.value].name });
+        if (active()) saved(key);
+      }, fail);
+      const choice = control(form, "Исполнитель", select(users, user => user.displayName));
+      form.append(submit);
+    }
+    render([]);
+  });
+}
+
+function worklog(key) {
+  operation(`Учёт времени ${key}`, (run, active, fail) => {
+    const { form, submit } = formWithSave(operationBody, "Записать время", async () => {
+      await run("worklog", { key, time_spent: time.value.trim(), comment: comment.value });
+      if (active()) saved(key);
+    }, fail);
+    const time = control(form, "Затрачено времени", document.createElement("input"));
+    time.placeholder = "Например, 1h 30m";
+    time.required = true;
+    const comment = control(form, "Комментарий", document.createElement("textarea"));
+    form.append(submit);
+  });
+}
+
+el("new-issue").onclick = () => operation("Создание задачи", async (run, active, fail) => {
+  const projects = await run("projects");
+  if (!active()) return;
+  if (!projects.length) { operationBody.textContent = "Нет доступных проектов."; return; }
+  const area = document.createElement("div");
+  const projectChoice = control(operationBody, "Проект", select(projects, project => `${project.key} · ${project.name}`));
+  operationBody.append(area);
+  let revision = 0;
+  async function loadTypes() {
+    const serial = ++revision;
+    const project = Number(projects[projectChoice.value].id);
+    area.textContent = "Загрузка типов…";
+    const data = await run("create_types", { project });
+    if (!active() || serial !== revision) return;
+    const types = (data.values ?? data.issueTypes ?? []).filter(type => !type.subtask);
+    area.replaceChildren();
+    if (!types.length) { area.textContent = "Jira не вернула доступных типов задач."; return; }
+    const typeChoice = control(area, "Тип задачи", select(types));
+    const editor = document.createElement("div");
+    area.append(editor);
+    let version = 0;
+    async function loadFields() {
+      const stamp = ++version;
+      const issue_type = Number(types[typeChoice.value].id);
+      editor.textContent = "Загрузка полей…";
+      const meta = await run("create_fields", { project, issue_type });
+      if (!active() || serial !== revision || stamp !== version) return;
+      const entries = meta.fields ?? meta.values ?? {};
+      const definitions = Array.isArray(entries)
+        ? Object.fromEntries(entries.map(field => [field.fieldId ?? field.key, field]).filter(([id]) => id))
+        : entries;
+      editor.replaceChildren();
+      const { form, submit } = formWithSave(editor, "Создать", async () => {
+        projectChoice.disabled = typeChoice.disabled = true;
+        try {
+          const result = await run("create", { project, issue_type, fields: read() });
+          if (active()) saved(result.key);
+        } finally {
+          projectChoice.disabled = typeChoice.disabled = false;
+        }
+      }, fail);
+      const read = fieldControls(form, definitions);
+      form.append(submit);
+    }
+    typeChoice.onchange = () => loadFields().catch(fail);
+    await loadFields();
+  }
+  projectChoice.onchange = () => loadTypes().catch(fail);
+  await loadTypes();
+});
+
+el("boards").onclick = () => operation("Доски Jira", async (run, active, fail) => {
+  async function load(start) {
+    operationBody.textContent = "Загрузка досок…";
+    const data = await run("boards", { start });
+    if (!active()) return;
+    const boards = data.values ?? [];
+    operationBody.replaceChildren();
+    for (const board of boards) {
+      const row = document.createElement("p");
+      row.append(button(board.name, () => {
+        dialog.close();
+        setList(board.name, { board: board.id });
+      }));
+      operationBody.append(row);
+    }
+    if (!boards.length) operationBody.textContent = "Нет доступных досок.";
+    if (start > 0) operationBody.append(button("Назад", () => load(Math.max(0, start - 30)).catch(fail)));
+    if (boards.length && !data.isLast) operationBody.append(button("Далее", () => load(start + boards.length).catch(fail)));
+  }
+  await load(0);
+});
+
+el("api-access").onclick = () => operation("Доступ к API Jira", async (run, active) => {
+  operationBody.textContent = "Проверка API с вашей учётной записью…";
+  const checks = await run("api_access");
+  if (!active()) return;
+  operationBody.replaceChildren();
+  for (const { label, error, enabled } of checks) {
+    const row = document.createElement("p");
+    const state = error ?? (enabled === false ? "API отвечает, вложения выключены" : "доступно для чтения");
+    row.textContent = `${label} — ${state}`;
+    operationBody.append(row);
+  }
+});
