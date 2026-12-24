@@ -1,4 +1,4 @@
-import { readFile, writeFile } from "node:fs/promises";
+import { cp, readFile, writeFile } from "node:fs/promises";
 
 const file = new URL("src-tauri/gen/android/app/build.gradle.kts", import.meta.url);
 const original = await readFile(file, "utf8");
@@ -14,3 +14,9 @@ if (!/^\s*ndkVersion\s*=/m.test(configured)) {
   configured = configured.replace(/^(\s*compileSdk\s*=\s*36)/m, `$1${eol}    ndkVersion = "27.2.12479018"`);
 }
 if (configured !== original) await writeFile(file, configured);
+
+await cp(
+  new URL("android-icons/", import.meta.url),
+  new URL("src-tauri/gen/android/app/src/main/res/", import.meta.url),
+  { recursive: true },
+);

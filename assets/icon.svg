@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024"><defs>
+<linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#4C8DFF"/><stop offset=".55" stop-color="#1F55D6"/><stop offset="1" stop-color="#142A6B"/></linearGradient>
+<radialGradient id="gl" cx=".25" cy=".12" r=".8"><stop offset="0" stop-color="#fff" stop-opacity=".30"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>
+<linearGradient id="card" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff"/><stop offset="1" stop-color="#E6EEFF"/></linearGradient>
+<linearGradient id="ck" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2BD9A0"/><stop offset="1" stop-color="#0FA87A"/></linearGradient>
+<filter id="sh" x="-30%" y="-30%" width="160%" height="170%"><feDropShadow dx="0" dy="22" stdDeviation="26" flood-color="#0B1B4D" flood-opacity=".38"/></filter></defs><rect x="32" y="32" width="960" height="960" rx="216" fill="url(#bg)"/><rect x="32" y="32" width="960" height="960" rx="216" fill="url(#gl)"/><g transform="rotate(-11 512 540)"><rect x="236" y="262" width="470" height="500" rx="84" fill="#A9C6FF" opacity=".62"/></g>
+<g filter="url(#sh)"><rect x="296" y="236" width="478" height="540" rx="88" fill="url(#card)"/></g>
+<rect x="376" y="334" width="318" height="58" rx="29" fill="#1F55D6"/><rect x="376" y="436" width="206" height="50" rx="25" fill="#A9C1EE"/>
+<g filter="url(#sh)"><circle cx="694" cy="690" r="158" fill="url(#ck)" stroke="#fff" stroke-width="30"/></g>
+<path d="M622 694l50 50 96-104" fill="none" stroke="#fff" stroke-width="46" stroke-linecap="round" stroke-linejoin="round"/></svg>

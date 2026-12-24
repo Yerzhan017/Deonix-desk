@@ -32,11 +32,23 @@ fn run() -> Result<(), Box<dyn Error>> {
         }
     });
 
-    let window = WindowBuilder::new()
+    let builder = WindowBuilder::new()
         .with_title("Jira Desk")
         .with_inner_size(LogicalSize::new(1150., 770.))
-        .with_min_inner_size(LogicalSize::new(640., 470.))
-        .build(&events)?;
+        .with_min_inner_size(LogicalSize::new(640., 470.));
+    #[cfg(target_os = "windows")]
+    let builder = {
+        use tao::{
+            dpi::PhysicalSize,
+            platform::windows::{IconExtWindows, WindowBuilderExtWindows},
+            window::Icon,
+        };
+        let icon = |size| Icon::from_resource(1, Some(PhysicalSize::new(size, size))).ok();
+        builder
+            .with_window_icon(icon(32))
+            .with_taskbar_icon(icon(48))
+    };
+    let window = builder.build(&events)?;
     let html = include_str!("index.html").replace("/* APP_SCRIPT */", include_str!("app.js"));
     let builder = WebViewBuilder::new()
         .with_incognito(true)
