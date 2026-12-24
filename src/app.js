@@ -9,7 +9,8 @@ let currentPage = null;
 let selected = null;
 let listMode = {};
 let listRequest = 0;
-let filterSettings = { assignee: "mine", statuses: [], projects: ["ICSKZ", "PB", "PS", "SUP"], priority: "" };
+const defaultFilters = () => ({ assignee: "mine", statuses: [], projects: [], priority: "" });
+let filterSettings = defaultFilters();
 let statusOptions = null;
 let sortMode = "";
 const defaultJql = "assignee = currentUser() ORDER BY updated DESC, key DESC";
@@ -93,6 +94,8 @@ el("logout").onclick = () => {
   issueRequest++;
   currentPage = selected = null;
   statusOptions = null;
+  filterSettings = defaultFilters();
+  el("filters").textContent = "Фильтры";
   sortMode = "";
   el("sort").textContent = "Сортировка";
   el("workspace").classList.remove("detail-open");
@@ -175,6 +178,29 @@ function taskButton({ key, fields }) {
   return button;
 }
 
+// Jira отдаёт смещение без двоеточия (+0000), а не все WebView его разбирают.
+function parseDate(value) {
+  return new Date(String(value ?? "").replace(/([+-]\d{2})(\d{2})$/, "$1:$2"));
+}
+
+function formatDate(value) {
+  const date = parseDate(value);
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleString("ru-RU");
+}
+
+function toLocalInput(value) {
+  const date = parseDate(value);
+  if (Number.isNaN(date.getTime())) return "";
+  const pad = number => String(number).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+function toJiraDateTime(text) {
+  const date = new Date(text);
+  if (Number.isNaN(date.getTime())) throw new Error("Проверьте дату и время.");
+  return date.toISOString().replace("Z", "+0000");
+}
+
 async function loadIssue(key, focus = true) {
   const generation = ++issueRequest;
   selected = key;
@@ -195,14 +221,13 @@ async function loadIssue(key, focus = true) {
   el("issue-key").textContent = data.key;
   el("summary").textContent = fields.summary;
   el("description").textContent = fields.description?.trim() || "Описание отсутствует.";
-  const when = new Date(fields.updated ?? "");
   const rows = [
     ["Статус", fields.status?.name],
     ["Приоритет", fields.priority?.name],
     ["Тип", fields.issuetype?.name],
     ["Исполнитель", fields.assignee?.displayName],
     ["Автор", fields.reporter?.displayName],
-    ["Обновлена", Number.isNaN(when.getTime()) ? fields.updated : when.toLocaleString("ru-RU")],
+    ["Обновлена", formatDate(fields.updated)],
   ];
   el("metadata").replaceChildren();
   for (const [label, value] of rows) {
@@ -372,11 +397,29 @@ function filterQuery(filters) {
   if (filters.priority) terms.push("priority = " + escape(filters.priority));
   return (terms.length ? terms.join(" AND ") + " " : "") + "ORDER BY updated DESC, key DESC";
 }
+
+function looksLikeJql(text) {
+  const field = String.raw`(?:"[^"]+"|'[^']+'|cf\[\d+\]|[\p{L}_][\p{L}\p{N}_.]*)`;
+  const operator = String.raw`(?:\s*(?:!?[=~]|[<>]=?)|\s+(?:not\s+)?in\s*[(]|\s+in\s+\w+\(|\s+is\s+(?:not\s+)?(?:empty|null)(?=[\s)]|$))`;
+  const history = String.raw`(?:status|assignee|priority|reporter|resolution|fixVersion)\s+(?:was|changed)(?=\s|$)`;
+  return new RegExp(String.raw`^\s*(?:order\s+by\s|(?:\(\s*|not\s+|!\s*)*(?:${field}${operator}|${history}))`, "iu").test(text);
+}
+
+// В text ~ "…" служебные символы Lucene ломают запрос, поэтому остаются только слова.
+function textQuery(text) {
+  const words = text.toLowerCase().match(/[\p{L}\p{N}_]+(?:[-.@][\p{L}\p{N}_]+)*/gu);
+  return words ? `text ~ "${words.join(" ")}" ORDER BY updated DESC, key DESC` : null;
+}
+
 el("query").onsubmit = event => {
   event.preventDefault();
   const value = el("jql").value.trim();
   if (/^[a-z][a-z0-9_]*-\d+$/i.test(value)) loadIssue(value.toUpperCase());
-  else if (value) setList("Результаты поиска", { jql: value });
+  else if (value) {
+    const jql = looksLikeJql(value) ? value : textQuery(value);
+    if (jql) setList("Результаты поиска", { jql });
+    else status("list-message", "Введите слово, ключ задачи или JQL.", true);
+  }
 };
 
 function button(label, run) {
@@ -500,19 +543,22 @@ function fieldControls(form, definitions, existing = {}) {
       const numeric = schema.type === "number";
       const user = schema.type === "user";
       const date = schema.type === "date";
+      const moment = schema.type === "datetime";
       const labels = isArray && schema.items === "string";
-      const structured = !plain && !numeric && !user && !date && !labels;
+      const structured = !plain && !numeric && !user && !date && !moment && !labels;
       node = document.createElement((plain && key === "description") || structured ? "textarea" : "input");
       if (node.tagName === "INPUT" && numeric) { node.type = "number"; node.step = "any"; }
       if (node.tagName === "INPUT" && date) node.type = "date";
+      if (moment) node.type = "datetime-local";
       if (structured) node.placeholder = "Значение в формате JSON";
       if (user) node.placeholder = "Имя пользователя Jira";
       if (labels) node.placeholder = "Через запятую";
-      node.value = user ? initial?.name ?? "" : labels && Array.isArray(initial) ? initial.join(", ") : fieldValue(initial);
+      node.value = moment ? toLocalInput(initial) : user ? initial?.name ?? "" : labels && Array.isArray(initial) ? initial.join(", ") : fieldValue(initial);
       read = () => {
         const text = node.value.trim();
         if (!text) return plain ? "" : labels ? [] : null;
         if (numeric) return Number(text);
+        if (moment) return toJiraDateTime(text);
         if (user) return { name: text };
         if (labels) return text.split(",").map(part => part.trim()).filter(Boolean);
         if (!structured) return node.value;
@@ -791,7 +837,11 @@ function comments(key, canAdd) {
         const entry = document.createElement("article");
         const author = document.createElement("strong");
         author.textContent = item.author?.displayName ?? "Пользователь Jira";
-        entry.append(author, document.createTextNode(`\n${item.body ?? ""}`));
+        const when = document.createElement("small");
+        when.className = "muted";
+        when.textContent = item.created ? ` · ${formatDate(item.created)}` : "";
+        if (item.updated && item.updated !== item.created) when.textContent += ` · изменён ${formatDate(item.updated)}`;
+        entry.append(author, when, document.createTextNode(`\n${item.body ?? ""}`));
         listing.append(entry);
       }
       if (!data.comments?.length) listing.textContent = "Комментариев нет.";

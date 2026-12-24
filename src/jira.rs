@@ -13,6 +13,8 @@ const API: &str = "https://jira.data-integration.ru/rest/";
 const PAGE_SIZE: u64 = 30;
 const FIELDS: &str = "summary,status,priority,updated";
 const MAX_ATTACHMENT: usize = 8 * 1024 * 1024;
+// Общие 20 секунд малы для отправки 8 МиБ через медленный VPN.
+const UPLOAD_TIMEOUT: Duration = Duration::from_secs(180);
 const PREFETCH_FILE: usize = 2 * 1024 * 1024;
 const PREFETCH_TOTAL: usize = 6 * 1024 * 1024;
 
@@ -671,6 +673,7 @@ impl Session {
                     .client
                     .0
                     .post(format!("{API}api/2/{path}/attachments"))
+                    .timeout(UPLOAD_TIMEOUT)
                     .header("X-Atlassian-Token", "no-check")
                     .multipart(form);
                 self.client.send(request, token)?;

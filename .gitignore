@@ -2,3 +2,4 @@
 /JiraDesk.exe
 /JiraDesk-*.exe
 /WebView2Loader.dll
+*.exe.WebView2/
