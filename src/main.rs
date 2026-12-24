@@ -52,6 +52,7 @@ fn run() -> Result<(), Box<dyn Error>> {
     let html = include_str!("index.html").replace("/* APP_SCRIPT */", include_str!("app.js"));
     let builder = WebViewBuilder::new()
         .with_incognito(true)
+        .with_background_color((0, 0, 0, 255))
         .with_html(html)
         .with_navigation_handler(|url| url == "about:blank" || url.starts_with("data:text/html"))
         .with_new_window_req_handler(|_, _| NewWindowResponse::Deny)

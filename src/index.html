@@ -2,27 +2,30 @@
 <html lang="ru">
 <head>
 <meta charset="utf-8">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#000000">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <title>Jira Desk</title>
 <style>
 * { box-sizing: border-box }
-:root { color: #192b43; background: #f2f5f9; font: 15px system-ui, sans-serif; --line: #dce4ef; --muted: #4e627b; --blue: #1948ad }
+:root { color-scheme: dark; color: var(--text); background: var(--page); font: 15px system-ui, sans-serif; --page: #000; --card: #1c1c1e; --raised: #2c2c2e; --text: #fff; --muted: #aeaeb2; --line: #3a3a3c; --blue: #0091ff; --tint: #002443; --tint-hover: #00345f; --fill: #0074e0 }
 body { margin: 0 }
 [hidden] { display: none !important }
-header { background: #142746; color: #fff; height: 64px; padding: 0 26px; display: flex; align-items: center; justify-content: space-between; gap: 20px }
+header { background: var(--page); color: var(--text); height: 64px; padding: 0 26px; display: flex; align-items: center; justify-content: space-between; gap: 20px }
 .brand { font-size: 20px; font-weight: 700 }
 .account { display: flex; gap: 14px; align-items: center; min-width: 0 }
 .account span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 main { max-width: 1440px; margin: auto; padding: 24px }
 button, input { font: inherit }
-button { cursor: pointer; border: 1px solid var(--line); background: #fff; color: #192b43; border-radius: 8px; padding: 8px 13px }
-button:hover:enabled { border-color: #7797d4; background: #eff5ff }
-button:focus-visible, input:focus-visible { outline: 2px solid #3874dd; outline-offset: 2px }
+button { cursor: pointer; border: 1px solid transparent; background: var(--tint); color: var(--blue); border-radius: 999px; padding: 8px 15px }
+button:hover:enabled { background: var(--tint-hover) }
+button[aria-pressed=true] { border-color: var(--blue) }
+button:focus-visible, input:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px }
 button:disabled { opacity: .55; cursor: default }
-.primary { background: var(--blue); color: #fff; border-color: var(--blue) }
-.primary:hover:enabled { background: #12377f }
-.card { background: #fff; border: 1px solid var(--line); border-radius: 13px; min-width: 0 }
+.primary { background: var(--fill); color: #fff }
+.primary:hover:enabled { background: #0a84ff }
+.card { background: var(--card); border: 0; border-radius: 22px; overflow: hidden; min-width: 0 }
 .login { margin: 11vh auto 0; max-width: 440px; padding: 28px }
 h1, h2, h3, p { margin-top: 0 }
 h1 { font-size: 27px; margin-bottom: 8px }
@@ -30,20 +33,29 @@ h2 { font-size: 22px; overflow-wrap: anywhere }
 p, label { line-height: 1.55 }
 .hint, .muted { color: var(--muted) }
 label { display: block; font-weight: 600; margin-top: 22px }
-input { display: block; width: 100%; border: 1px solid #a6b5c8; border-radius: 8px; padding: 10px 11px; margin: 7px 0 13px }
+input { display: block; width: 100%; color: var(--text); background: var(--raised); border: 1px solid transparent; border-radius: 10px; padding: 10px 11px; margin: 7px 0 13px }
 .layout { display: grid; grid-template-columns: minmax(250px, 2fr) minmax(320px, 3fr); gap: 18px; align-items: start }
 .toolbar, .pager { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 14px }
-.toolbar h2 { margin: 0 auto 0 0; font-size: clamp(17px, 2.1vw, 22px) }
+.toolbar { flex-wrap: wrap }
+.toolbar h2 { overflow-wrap: normal; margin: 0 auto 0 0; font-size: clamp(17px, 2.1vw, 22px) }
 .toolbar button { flex: none }
+fieldset { border: 1px solid var(--line); border-radius: 12px; margin: 14px 0 0 }
+legend { color: var(--muted); padding: 0 6px }
 .status-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 4px 12px; max-height: 200px; overflow: auto }
 .status-options label { display: flex; align-items: center; gap: 7px; margin: 0; font-weight: normal }
 .status-options input { width: auto; margin: 4px 0 }
 #back-to-list { display: none }
 .pager { border-top: 1px solid var(--line); font-size: 13px }
-#tasks button { border: 0; border-top: 1px solid var(--line); border-radius: 0; display: block; width: 100%; text-align: left; padding: 12px 14px; overflow-wrap: anywhere }
-#tasks button[aria-pressed=true] { background: #eaf1ff; box-shadow: inset 3px 0 var(--blue) }
+#tasks button { background: none; color: var(--text); border: 0; border-top: 1px solid var(--line); border-radius: 0; display: block; width: 100%; text-align: left; padding: 12px 14px; overflow-wrap: anywhere }
+#tasks button:hover:enabled { background: #242426 }
+#tasks button[aria-pressed=true] { background: var(--raised); box-shadow: inset 3px 0 var(--blue) }
 .issue-meta { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 3px 9px; font-size: 13px; margin-bottom: 4px; color: var(--muted) }
-.key { font-weight: 700; color: var(--blue) }
+.key { font: 600 1em ui-monospace, Menlo, Consolas, monospace; color: var(--blue) }
+.chip { background: var(--raised); color: #fff; border-radius: 999px; padding: 2px 10px }
+[aria-pressed=true] .chip { background: var(--line) }
+.chip.indeterminate { background: #192c3d }
+.chip.done { background: #17351f }
+.detail.card { overflow: auto }
 .detail { padding: 22px; position: sticky; top: 12px; max-height: calc(100vh - 36px); overflow: auto; overflow-wrap: anywhere }
 dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 8px 15px; margin-bottom: 24px }
 dt { color: var(--muted) }
@@ -52,17 +64,18 @@ dd { margin: 0 }
 .actions { display: flex; gap: 8px; flex-wrap: wrap; margin: 12px 0 }
 #navigation { margin: 0 0 14px }
 #query { display: flex; gap: 8px; align-items: center; flex: 1 1 360px }
-#query input { margin: 0 }
-dialog { width: min(640px, calc(100% - 30px)); max-height: 85vh; color: inherit; border: 1px solid var(--line); border-radius: 13px; padding: 22px; overflow: auto }
-dialog::backdrop { background: #14274699 }
-dialog textarea, dialog select { display: block; width: 100%; margin: 6px 0 12px; padding: 8px; font: inherit; border: 1px solid #a6b5c8; border-radius: 7px }
+#query input { margin: 0; background: var(--card) }
+::placeholder { color: #8e8e93; opacity: 1 }
+dialog { width: min(640px, calc(100% - 30px)); max-height: 85vh; color: inherit; background: var(--card); border: 1px solid var(--line); border-radius: 22px; padding: 22px; overflow: auto }
+dialog::backdrop { background: #000000b3 }
+dialog textarea, dialog select { display: block; width: 100%; margin: 6px 0 12px; padding: 8px; font: inherit; color: var(--text); background: var(--raised); border: 1px solid transparent; border-radius: 10px }
 dialog label { margin-top: 12px }
 dialog article { border-top: 1px solid var(--line); padding: 10px 0; white-space: pre-wrap; overflow-wrap: anywhere }
 .file-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 9px 0 }
 .file-name { flex: 1 1 150px; overflow-wrap: anywhere }
 #operation-body img { max-width: 100%; max-height: 65vh; object-fit: contain }
 .attachment-text { white-space: pre-wrap; overflow-wrap: anywhere }
-.error { color: #8f2020; margin: 12px 0 0 }
+.error { color: #ff6961; margin: 12px 0 0 }
 #list-message { margin: 0; padding: 0 14px 12px }
 @media (max-width: 720px) {
   header { padding: 0 14px }
@@ -72,7 +85,6 @@ dialog article { border-top: 1px solid var(--line); padding: 10px 0; white-space
   .detail-open .task-list { display: none }
   .layout:not(.detail-open) .detail { display: none }
   #back-to-list { display: inline-block; margin-bottom: 12px }
-  .toolbar { flex-wrap: wrap }
 }
 </style>
 </head>

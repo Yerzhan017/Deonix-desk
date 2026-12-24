@@ -171,8 +171,11 @@ function taskButton({ key, fields }) {
   identifier.className = "key";
   identifier.textContent = key;
   const state = document.createElement("span");
+  const category = fields.status?.statusCategory?.key;
+  state.className = ["indeterminate", "done"].includes(category) ? `chip ${category}` : "chip";
   state.textContent = fields.status?.name ?? "";
-  line.append(identifier, state);
+  line.append(identifier);
+  if (state.textContent) line.append(state);
   button.append(line, document.createTextNode(fields.summary));
   button.onclick = () => loadIssue(key);
   return button;

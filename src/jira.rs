@@ -804,7 +804,7 @@ struct Issue {
 #[derive(Serialize, Deserialize)]
 struct Fields {
     summary: String,
-    status: Option<Named>,
+    status: Option<Status>,
     priority: Option<Named>,
     updated: Option<String>,
     description: Option<String>,
@@ -827,6 +827,18 @@ struct Attachment {
 #[derive(Serialize, Deserialize)]
 struct Named {
     name: String,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Status {
+    name: String,
+    status_category: Option<StatusCategory>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct StatusCategory {
+    key: String,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -880,5 +892,17 @@ mod tests {
         ).unwrap();
         assert_eq!(page.issues[0].fields.summary, "Example");
         assert!(page.issues[0].fields.description.is_none());
+    }
+
+    #[test]
+    fn status_category_reaches_the_interface() {
+        let fields: Fields = serde_json::from_str(
+            r#"{"summary":"Example","status":{"name":"Waiting","statusCategory":{"key":"indeterminate","id":4}}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            json!(fields)["status"]["statusCategory"]["key"],
+            "indeterminate"
+        );
     }
 }
