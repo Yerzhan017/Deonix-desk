@@ -142,7 +142,8 @@ fn run() -> Result<(), Box<dyn Error>> {
     let window = builder.build(&events)?;
     let html = include_str!("index.html")
         .replace("/* APP_SCRIPT */", include_str!("app.js"))
-        .replace("/* DASHBOARD_SCRIPT */", include_str!("dashboard.js"));
+        .replace("/* DASHBOARD_SCRIPT */", include_str!("dashboard.js"))
+        .replace("/* TEMPO_SCRIPT */", include_str!("tempo.js"));
     // Без этого WebView2 держит служебные файлы рядом с программой.
     let cache = if cfg!(target_os = "windows") {
         std::env::var_os("LOCALAPPDATA").map(|path| PathBuf::from(path).join("DeonixDesk"))

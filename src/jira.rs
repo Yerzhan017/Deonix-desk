@@ -1,5 +1,5 @@
 use crate::{
-    store::{Board, Store, CAN_SAVE_TOKENS},
+    store::{Appearance, Board, Store, CAN_SAVE_TOKENS},
     watch::{Notice, Notifier, Watcher},
 };
 use base64::{engine::general_purpose::STANDARD, Engine};
@@ -20,6 +20,8 @@ const MAX_ATTACHMENT: usize = 8 * 1024 * 1024;
 const UPLOAD_TIMEOUT: Duration = Duration::from_secs(180);
 const PREFETCH_FILE: usize = 2 * 1024 * 1024;
 const PREFETCH_TOTAL: usize = 6 * 1024 * 1024;
+const NOT_FOUND: &str = "Задача или адрес API недоступны.";
+const TIMED_OUT: &str = "Jira не ответила вовремя. Попробуйте ещё раз.";
 
 #[derive(Deserialize)]
 pub struct Request {
@@ -125,10 +127,10 @@ enum Action {
         start: u64,
         jql: Option<String>,
     },
-    Worklog {
-        key: String,
-        time_spent: String,
-        comment: String,
+    LogTime(LogTime),
+    Appearance,
+    SetAppearance {
+        appearance: Appearance,
     },
     Upload {
         key: String,
@@ -160,7 +162,66 @@ enum Action {
     Report(Report),
 }
 
-/// Чтение данных для рабочего стола.
+/// Запись отработанного времени. Без даты окончания записывается один день.
+#[derive(Deserialize)]
+struct LogTime {
+    key: String,
+    /// Дата вида 2026-12-25.
+    date: String,
+    end_date: Option<String>,
+    /// Та же дата со временем и часовым поясом, как её принимает сама Jira.
+    started: String,
+    seconds: u64,
+    comment: String,
+    remaining: Option<u64>,
+    /// Поля Tempo, например счёт: `{"_Account_": {"value": "KEY"}}`.
+    #[serde(default)]
+    attributes: serde_json::Map<String, Value>,
+}
+
+impl LogTime {
+    fn send(
+        self,
+        client: &Client,
+        token: &header::HeaderValue,
+        user: &str,
+    ) -> Result<Value, String> {
+        let path = issue_path(&self.key)?;
+        if self.seconds == 0 {
+            return Err("Укажите отработанное время.".into());
+        }
+        let mut body = json!({
+            "worker": user,
+            "originTaskId": self.key,
+            "started": self.date,
+            "timeSpentSeconds": self.seconds,
+            "comment": self.comment,
+            "attributes": self.attributes,
+        });
+        if let Some(end) = &self.end_date {
+            body["endDate"] = json!(end);
+        }
+        if let Some(remaining) = self.remaining {
+            body["remainingEstimate"] = json!(remaining);
+        }
+        // Tempo хранит время в самой Jira, поэтому без него подойдёт и обычная запись.
+        let plain = self.end_date.is_none() && self.attributes.is_empty();
+        match client.post("tempo-timesheets/4/worklogs", token, body) {
+            Err(error) if error == NOT_FOUND && plain => client.post(
+                &format!("api/2/{path}/worklog"),
+                token,
+                json!({ "started": self.started, "timeSpentSeconds": self.seconds, "comment": self.comment }),
+            ),
+            result => result,
+        }
+        .map_err(|error| match error.as_str() {
+            TIMED_OUT => "Jira не ответила вовремя. Время могло записаться, поэтому сначала проверьте табель.".into(),
+            _ => error,
+        })
+    }
+}
+
+/// Чтение данных, которое идёт в отдельном потоке.
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case")]
 enum Report {
@@ -177,6 +238,15 @@ enum Report {
         fields: String,
         limit: usize,
     },
+    /// Время пользователя и норма по дням из Tempo.
+    Timesheet {
+        from: String,
+        to: String,
+    },
+    /// Что ещё можно указать при списании времени на задачу.
+    TimeOptions {
+        key: String,
+    },
 }
 
 impl Report {
@@ -185,6 +255,7 @@ impl Report {
         client: &Client,
         token: &header::HeaderValue,
         last: Option<String>,
+        user: &str,
     ) -> Result<Value, String> {
         match self {
             Self::Dashboards => {
@@ -237,6 +308,62 @@ impl Report {
                         return Ok(json!({ "total": total, "issues": issues }));
                     }
                 }
+            }
+            Self::Timesheet { from, to } => {
+                let worklogs = client
+                    .post(
+                        "tempo-timesheets/4/worklogs/search",
+                        token,
+                        json!({ "from": from, "to": to, "worker": [user] }),
+                    )
+                    .map_err(|error| match error.as_str() {
+                        NOT_FOUND => {
+                            "На этом сервере Jira нет Tempo или его версия не подходит для табеля."
+                                .into()
+                        }
+                        _ => error,
+                    })?;
+                // Без нормы табель тоже полезен, поэтому её отсутствие не ошибка.
+                let schedule = client
+                    .get_api::<Value>(
+                        "tempo-core/1/user/schedule",
+                        token,
+                        &[("from", &from), ("to", &to)],
+                    )
+                    .ok();
+                Ok(json!({ "worklogs": worklogs, "schedule": schedule }))
+            }
+            Self::TimeOptions { key } => {
+                let issue: Value = client.get(
+                    &issue_path(&key)?,
+                    token,
+                    &[("fields", "summary,project,timetracking")],
+                )?;
+                let fields = &issue["fields"];
+                let list = |path: &str| {
+                    client
+                        .get_api::<Value>(path, token, &[])
+                        .ok()
+                        .filter(Value::is_array)
+                        .unwrap_or_else(|| json!([]))
+                };
+                let attributes = list("tempo-core/1/work-attribute");
+                let account = attributes
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .any(|item| item["type"]["value"] == "ACCOUNT");
+                let accounts = match fields["project"]["id"].as_str() {
+                    Some(id) if account => list(&format!("tempo-accounts/1/account/project/{id}")),
+                    _ => json!([]),
+                };
+                Ok(json!({
+                    "key": issue["key"],
+                    "summary": fields["summary"],
+                    "remaining": fields["timetracking"]["remainingEstimateSeconds"],
+                    "attributes": attributes,
+                    "accounts": accounts,
+                }))
             }
         }
     }
@@ -335,12 +462,21 @@ impl Client {
         token: &header::HeaderValue,
         body: Value,
     ) -> Result<Value, String> {
-        let response = self.send(
-            self.http
-                .request(method, self.url(&format!("api/2/{path}")))
-                .json(&body),
-            token,
-        )?;
+        self.write_api(method, &format!("api/2/{path}"), token, body)
+    }
+
+    fn post(&self, path: &str, token: &header::HeaderValue, body: Value) -> Result<Value, String> {
+        self.write_api(reqwest::Method::POST, path, token, body)
+    }
+
+    fn write_api(
+        &self,
+        method: reqwest::Method,
+        path: &str,
+        token: &header::HeaderValue,
+        body: Value,
+    ) -> Result<Value, String> {
+        let response = self.send(self.http.request(method, self.url(path)).json(&body), token)?;
         if response.status().as_u16() == 204 || response.content_length() == Some(0) {
             return Ok(Value::Null);
         }
@@ -364,7 +500,7 @@ impl Client {
             .send()
             .map_err(|error| {
                 if error.is_timeout() {
-                    "Jira не ответила вовремя. Попробуйте ещё раз."
+                    TIMED_OUT
                 } else {
                     "Не удалось подключиться к Jira. Проверьте сеть, VPN и сертификат сервера."
                 }
@@ -376,7 +512,7 @@ impl Client {
                 "Сервер перенаправил запрос. Проверьте адрес Jira и что токен действителен.".into(),
             ),
             403 => Err("Jira отказала в доступе. Проверьте права учётной записи.".into()),
-            404 => Err("Задача или адрес API недоступны.".into()),
+            404 => Err(NOT_FOUND.into()),
             400 | 409 | 422 => {
                 let code = response.status();
                 let details = response
@@ -392,6 +528,10 @@ impl Client {
                             messages.extend(errors.iter().filter_map(|(key, value)| {
                                 Some(format!("{key}: {}", value.as_str()?))
                             }));
+                        }
+                        // Tempo присылает одну строку.
+                        if messages.is_empty() {
+                            messages.extend(value["message"].as_str().map(str::to_owned));
                         }
                         messages.join(" • ")
                     })
@@ -530,6 +670,8 @@ pub struct Session {
     opened_files: Vec<tempfile::TempDir>,
     prefetch: Prefetch,
     account: String,
+    /// Ключ пользователя: Tempo различает людей по нему, а не по логину.
+    user_key: String,
     notify: Option<Notifier>,
     watcher: Option<Watcher>,
 }
@@ -545,6 +687,7 @@ impl Session {
             opened_files: Vec::new(),
             prefetch,
             account: String::new(),
+            user_key: String::new(),
             notify,
             watcher: None,
         }
@@ -591,7 +734,8 @@ impl Session {
                 let client = self.client.clone();
                 let token = token.clone();
                 let last = self.store.last_dashboard(&client.base).map(str::to_owned);
-                thread::spawn(move || finish(report.load(&client, &token, last)));
+                let user = self.user_key.clone();
+                thread::spawn(move || finish(report.load(&client, &token, last, &user)));
             }
             (action, _) => finish(self.execute(action)),
         }
@@ -636,6 +780,7 @@ impl Session {
                 let account: Account = client.get("myself", &header, &[])?;
                 self.client = client;
                 self.token = Some(header);
+                self.user_key = account.key.or(account.name.clone()).unwrap_or_default();
                 self.account = account.name.unwrap_or_default();
                 self.update_watcher();
                 let saved = self.store.remember_server(&server).and_then(|()| {
@@ -654,6 +799,11 @@ impl Session {
                 self.update_watcher();
                 saved?;
                 return Ok(self.notifications());
+            }
+            Action::Appearance => return Ok(json!(self.store.appearance())),
+            Action::SetAppearance { appearance } => {
+                self.store.set_appearance(appearance)?;
+                return Ok(Value::Null);
             }
             Action::TestNotification => {
                 let notify = self
@@ -815,8 +965,7 @@ impl Session {
                 let path = format!("issue/createmeta/{project}/issuetypes");
                 match self.client.get(&path, token, &[("maxResults", "100")]) {
                     Ok(data) => Ok(data),
-                    Err(error) if error == "Задача или адрес API недоступны." =>
-                    {
+                    Err(error) if error == NOT_FOUND => {
                         let meta: Value = self.client.get(
                             "issue/createmeta",
                             token,
@@ -834,8 +983,7 @@ impl Session {
                 let path = format!("issue/createmeta/{project}/issuetypes/{issue_type}");
                 match self.client.get(&path, token, &[("maxResults", "200")]) {
                     Ok(data) => Ok(data),
-                    Err(error) if error == "Задача или адрес API недоступны." =>
-                    {
+                    Err(error) if error == NOT_FOUND => {
                         let meta: Value = self.client.get(
                             "issue/createmeta",
                             token,
@@ -928,16 +1076,7 @@ impl Session {
                 )?;
                 Ok(json!(page))
             }
-            Action::Worklog {
-                key,
-                time_spent,
-                comment,
-            } => self.client.write(
-                reqwest::Method::POST,
-                &format!("{}/worklog", issue_path(&key)?),
-                token,
-                json!({ "timeSpent": time_spent, "comment": comment }),
-            ),
+            Action::LogTime(entry) => entry.send(&self.client, token, &self.user_key),
             Action::Upload {
                 key,
                 filename,
@@ -1131,6 +1270,7 @@ fn valid_key(key: &str) -> bool {
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Account {
+    key: Option<String>,
     name: Option<String>,
     display_name: String,
 }
@@ -1316,6 +1456,108 @@ mod tests {
         assert_eq!(known["servers"][0]["url"], address);
         assert_eq!(known["servers"][0]["tokenSaved"], CAN_SAVE_TOKENS);
         assert!(!known.to_string().contains("fixture"));
+    }
+
+    /// Отвечает заготовленными ответами и возвращает полученные запросы.
+    fn serve(
+        replies: Vec<(u16, &'static str)>,
+    ) -> (Client, header::HeaderValue, thread::JoinHandle<Vec<String>>) {
+        use std::{io::Write, net::TcpListener};
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let client = Client::new()
+            .unwrap()
+            .at(&format!("http://{}/", listener.local_addr().unwrap()));
+        let server = thread::spawn(move || {
+            let answer = |(code, body): (u16, &str)| {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut request = String::new();
+                let mut buffer = [0; 4096];
+                loop {
+                    let size = stream.read(&mut buffer).unwrap();
+                    request.push_str(&String::from_utf8_lossy(&buffer[..size]));
+                    let Some((head, body)) = request.split_once("\r\n\r\n") else {
+                        continue;
+                    };
+                    let length = head
+                        .lines()
+                        .find_map(|line| line.strip_prefix("content-length: "))
+                        .map_or(0, |value| value.parse().unwrap());
+                    if body.len() >= length {
+                        break;
+                    }
+                }
+                let length = body.len();
+                write!(stream, "HTTP/1.1 {code} X\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n{body}").unwrap();
+                request
+            };
+            replies.into_iter().map(answer).collect()
+        });
+        (client, header::HeaderValue::from_static("Bearer x"), server)
+    }
+
+    fn body(request: &str) -> Value {
+        serde_json::from_str(request.split_once("\r\n\r\n").unwrap().1).unwrap()
+    }
+
+    fn entry(more: Value) -> LogTime {
+        let mut entry = json!({ "id": 1, "action": "log_time", "key": "DX-1", "date": "2026-12-25",
+            "started": "2026-12-25T04:00:00.000+0000", "seconds": 5400, "comment": "Работа" });
+        entry
+            .as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
+        match serde_json::from_value::<Request>(entry).unwrap().action {
+            Action::LogTime(entry) => entry,
+            _ => panic!("не запись времени"),
+        }
+    }
+
+    #[test]
+    fn time_goes_to_tempo() {
+        let (client, token, server) = serve(vec![(200, "[{}]")]);
+        let more = json!({ "end_date": "2026-12-26", "remaining": 0, "attributes": { "_Account_": { "value": "A" } } });
+        entry(more).send(&client, &token, "JIRAUSER1").unwrap();
+        let requests = server.join().unwrap();
+        assert!(requests[0].starts_with("POST /rest/tempo-timesheets/4/worklogs "));
+        assert_eq!(
+            body(&requests[0]),
+            json!({
+                "worker": "JIRAUSER1", "originTaskId": "DX-1", "started": "2026-12-25", "endDate": "2026-12-26",
+                "timeSpentSeconds": 5400, "comment": "Работа", "remainingEstimate": 0,
+                "attributes": { "_Account_": { "value": "A" } },
+            })
+        );
+    }
+
+    #[test]
+    fn time_goes_to_jira_only_when_tempo_is_missing() {
+        let (client, token, server) = serve(vec![(404, ""), (201, "{}")]);
+        entry(json!({})).send(&client, &token, "u").unwrap();
+        let requests = server.join().unwrap();
+        assert!(requests[1].starts_with("POST /rest/api/2/issue/DX-1/worklog "));
+        assert_eq!(
+            body(&requests[1])["started"],
+            "2026-12-25T04:00:00.000+0000"
+        );
+
+        let (client, token, server) = serve(vec![(400, r#"{"message":"Период закрыт"}"#)]);
+        let error = entry(json!({})).send(&client, &token, "u").unwrap_err();
+        assert!(error.contains("Период закрыт"), "{error}");
+        assert_eq!(server.join().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn timesheet_works_without_a_schedule() {
+        let (client, token, server) = serve(vec![(200, "[]"), (403, "")]);
+        let report = Report::Timesheet {
+            from: "2026-12-01".into(),
+            to: "2026-12-31".into(),
+        };
+        let sheet = report.load(&client, &token, None, "u").unwrap();
+        assert_eq!(sheet, json!({ "worklogs": [], "schedule": null }));
+        let requests = server.join().unwrap();
+        assert_eq!(body(&requests[0])["worker"], json!(["u"]));
+        assert!(requests[1].contains("schedule?from=2026-12-01&to=2026-12-31 "));
     }
 
     #[test]

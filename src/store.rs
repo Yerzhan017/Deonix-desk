@@ -28,6 +28,8 @@ struct Settings {
     /// Гаджеты под списком задач по адресу Jira, в том виде, в каком их прислала Jira.
     #[serde(default)]
     home: BTreeMap<String, Vec<serde_json::Value>>,
+    #[serde(default)]
+    appearance: Appearance,
     /// Токены сохранены уже в Deonix Desk, а не перешли из Jira Desk.
     #[serde(default)]
     own_tokens: bool,
@@ -43,6 +45,23 @@ pub struct Board {
     pub name: String,
     #[serde(rename = "type", default)]
     pub kind: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Appearance {
+    /// Фон окна. Названия понимает интерфейс.
+    pub background: String,
+    /// Движется ли фон.
+    pub motion: bool,
+}
+
+impl Default for Appearance {
+    fn default() -> Self {
+        Self {
+            background: "glow".into(),
+            motion: true,
+        }
+    }
 }
 
 /// Переносит папку, оставшуюся от прежнего названия программы.
@@ -73,6 +92,7 @@ impl Store {
                 boards: BTreeMap::new(),
                 dashboards: BTreeMap::new(),
                 home: BTreeMap::new(),
+                appearance: Appearance::default(),
                 own_tokens: false,
             });
         let mut store = Self { dir, settings };
@@ -122,6 +142,15 @@ impl Store {
 
     pub fn set_notifications(&mut self, on: bool) -> Result<(), String> {
         self.settings.notifications = on;
+        self.save()
+    }
+
+    pub fn appearance(&self) -> &Appearance {
+        &self.settings.appearance
+    }
+
+    pub fn set_appearance(&mut self, appearance: Appearance) -> Result<(), String> {
+        self.settings.appearance = appearance;
         self.save()
     }
 
@@ -359,6 +388,13 @@ mod tests {
         assert!(open().notifications());
         open().set_notifications(false).unwrap();
         assert!(!open().notifications());
+        assert_eq!(open().appearance(), &Appearance::default());
+        let plain = Appearance {
+            background: "plain".into(),
+            motion: false,
+        };
+        open().set_appearance(plain.clone()).unwrap();
+        assert_eq!(open().appearance(), &plain);
         let board = |id| Board {
             id,
             name: format!("Доска {id}"),

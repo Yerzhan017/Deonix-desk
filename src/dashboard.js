@@ -184,13 +184,14 @@ const hint = text => svg("title", {}, text);
 function showView(name) {
   el("workspace").hidden = el("home").hidden = name !== "tasks";
   el("dashboard").hidden = name !== "dashboard";
-  document.body.classList.toggle("on-dashboard", name === "dashboard");
+  el("timesheet").hidden = name !== "timesheet";
+  document.body.classList.toggle("on-dashboard", name !== "tasks");
 }
 
 const listLink = (label, title, jql) => {
   const link = button(label, () => {
     setList(title, { jql });
-    el("workspace").scrollIntoView({ block: "start" });
+    el("workspace").scrollIntoView({ block: "start", behavior: calmMotion() ? "auto" : "smooth" });
   });
   link.className = "link";
   return link;
@@ -703,7 +704,7 @@ function resetDashboards() {
   el("dashboard-grid").replaceChildren();
   el("dashboard-title").textContent = "Рабочий стол";
   document.body.classList.remove("on-dashboard");
-  el("dashboard").hidden = true;
+  el("dashboard").hidden = el("timesheet").hidden = true;
 }
 
 el("dashboards").onclick = showDashboards;

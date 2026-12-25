@@ -6,7 +6,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 
-const scripts = ["app.js", "dashboard.js"].map(name => fs.readFileSync(path.join(__dirname, "../src", name), "utf8"));
+const scripts = ["app.js", "dashboard.js", "tempo.js"].map(name => fs.readFileSync(path.join(__dirname, "../src", name), "utf8"));
 
 function load() {
   const nodes = new Map();
@@ -18,9 +18,10 @@ function load() {
     replaceChildren(...items) { this.children = items; },
   });
   const sent = [];
-  const window = { ipc: { postMessage: raw => sent.push(JSON.parse(raw)) } };
+  const window = { addEventListener() {}, ipc: { postMessage: raw => sent.push(JSON.parse(raw)) } };
   const document = {
     body: node("body"),
+    addEventListener() {},
     createElement: node, createTextNode: text => text,
     getElementById(id) {
       if (!nodes.has(id)) nodes.set(id, node());
@@ -219,4 +220,46 @@ test("на главную сами попадают закрытые за 4 не
   };
   assert.deepEqual([...await call("findHomeGadgets", ask)], [closed, open]);
   assert.deepEqual(asked, ["dashboards", "dashboard2", "filter2"]);
+});
+
+test("время понимается в разных записях", () => {
+  const { call } = load();
+  const minutes = { "1ч 30м": 90, "1h30m": 90, "1:30": 90, "1,5": 90, "2": 120, "45 мин": 45, "2 часа": 120, "0.25ч": 15, "0": 0 };
+  for (const [text, expected] of Object.entries(minutes)) assert.equal(call("parseTime", text), expected * 60, text);
+  for (const text of ["", "час", "1ч abc", "1:75", "-1", "1д"]) assert.equal(call("parseTime", text), null, text);
+  assert.equal(call("duration", 5400), "1ч 30м");
+  assert.equal(call("duration", 0), "0ч");
+});
+
+test("табель складывает записи по задачам и дням", () => {
+  const { call } = load();
+  const entry = (key, day, seconds) => ({ issue: { key, summary: key }, startDate: `${day} 09:00:00.000`, timeSpentSeconds: seconds });
+  const { rows, totals, total } = call("sheetRows", [
+    entry("PB-10", "2026-12-01", 3600), entry("PB-9", "2026-12-01", 1800), entry("PB-10", "2026-12-01", 1800), entry("PB-10", "2026-12-02", 7200),
+  ]);
+  assert.deepEqual(Array.from(rows, row => [row.key, row.total]), [["PB-9", 1800], ["PB-10", 12600]]);
+  assert.equal(rows[1].days["2026-12-01"].seconds, 5400);
+  assert.deepEqual({ ...totals }, { "2026-12-01": 7200, "2026-12-02": 7200 });
+  assert.equal(total, 14400);
+});
+
+test("выходные и праздники берутся из графика, без него считаются по календарю", () => {
+  const { call, run } = load();
+  const month = run("new Date(2026, 11, 1)");
+  const plain = call("sheetDays", month, null);
+  assert.equal(plain.length, 31);
+  assert.match(plain[4].className, /off/);
+  assert.doesNotMatch(plain[3].className, /off/);
+  const days = call("sheetDays", month, { days: [
+    { date: "2026-12-05", type: "WORKING_DAY" }, { date: "2026-12-16", type: "HOLIDAY", holiday: { name: "День независимости" } },
+  ] });
+  assert.doesNotMatch(days[4].className, /off/);
+  assert.match(days[15].className, /holiday/);
+  assert.equal(days[15].title, "16.12.2026, День независимости");
+});
+
+test("ключ задачи берётся из начала строки", () => {
+  const { call } = load();
+  assert.equal(call("issueKey", "pb-12 · Название"), "PB-12");
+  for (const text of ["Название PB-12", "PB-12-3", "PB", ""]) assert.equal(call("issueKey", text), null, text);
 });

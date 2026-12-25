@@ -6,6 +6,7 @@ let sequence = 0;
 let session = 0;
 let issueRequest = 0;
 let currentPage = null;
+let shownKeys = "";
 let selected = null;
 let listMode = {};
 let listRequest = 0;
@@ -244,6 +245,7 @@ el("logout").onclick = () => {
   session++;
   issueRequest++;
   currentPage = selected = null;
+  shownKeys = "";
   statusOptions = null;
   filterSettings = defaultFilters();
   el("filters").textContent = "Фильтры";
@@ -257,6 +259,7 @@ el("logout").onclick = () => {
   el("operation").close();
   el("workspace").hidden = el("account").hidden = true;
   resetDashboards();
+  resetSheet();
   el("name").textContent = "";
   el("tasks").replaceChildren();
   el("range").textContent = "";
@@ -301,6 +304,10 @@ async function loadPage(start) {
     return;
   }
   currentPage = data;
+  // При обновлении того же списка строки не должны появляться заново.
+  const keys = data.issues.map(({ key }) => key).join();
+  el("tasks").classList.toggle("fresh", keys !== shownKeys);
+  shownKeys = keys;
   el("tasks").replaceChildren(...data.issues.map(taskButton));
   const end = data.startAt + data.issues.length;
   el("range").textContent = data.issues.length ? `${data.startAt + 1}–${end} из ${data.total}` : "";
@@ -415,6 +422,7 @@ function setList(title, mode) {
   showView("tasks");
   listMode = mode;
   currentPage = null;
+  shownKeys = "";
   el("list-title").textContent = title;
   el("workspace").classList.remove("detail-open");
   el("filters").textContent = mode.jql && filterSettings.statuses.length ? `Фильтры · ${filterSettings.statuses.length}` : "Фильтры";
@@ -796,7 +804,7 @@ async function renderActions(issue) {
   if (can("EDIT_ISSUES")) target.append(button("Редактировать", () => editIssue(issue)));
   if (can("TRANSITION_ISSUES")) target.append(button("Сменить статус", () => transitionIssue(key)));
   if (can("ASSIGN_ISSUES")) target.append(button("Назначить", () => assignment(key)));
-  if (can("WORK_ON_ISSUES")) target.append(button("Записать время", () => worklog(key)));
+  if (can("WORK_ON_ISSUES")) target.append(button("Списать время", () => logTime({ key, summary: issue.fields.summary })));
 }
 
 function issueLinks(issue, canLink) {
@@ -1124,20 +1132,6 @@ function assignment(key) {
   });
 }
 
-function worklog(key) {
-  operation(`Учёт времени ${key}`, (run, active, fail) => {
-    const { form, submit } = formWithSave(operationBody, "Записать время", async () => {
-      await run("worklog", { key, time_spent: time.value.trim(), comment: comment.value });
-      if (active()) saved(key);
-    }, fail);
-    const time = control(form, "Затрачено времени", document.createElement("input"));
-    time.placeholder = "Например, 1h 30m";
-    time.required = true;
-    const comment = control(form, "Комментарий", document.createElement("textarea"));
-    form.append(submit);
-  });
-}
-
 el("new-issue").onclick = () => operation("Создание задачи", async (run, active, fail) => {
   const projects = await run("projects");
   if (!active()) return;
@@ -1353,4 +1347,97 @@ el("api-access").onclick = () => operation("Доступ к API Jira", async (ru
   }
 });
 
+let toastTimer;
+
+/** Короткое сообщение внизу окна. */
+function toast(text) {
+  const box = el("toast");
+  box.textContent = text;
+  box.showPopover?.();
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => box.hidePopover?.(), 4000);
+}
+
+// Высота окна меняется плавно, когда в нём появляется или исчезает содержимое.
+let dialogHeight = 0;
+let dialogGrowth = null;
+if (window.ResizeObserver) {
+  new ResizeObserver(() => {
+    if (dialogGrowth) return;
+    const height = dialog.open ? dialog.offsetHeight : 0;
+    const from = dialogHeight;
+    dialogHeight = height;
+    // Мелкие шаги даёт раскрытие полей, оно плавное само по себе.
+    if (!from || !height || Math.abs(height - from) < 60 || calmMotion()) return;
+    dialogGrowth = dialog.animate([{ height: `${from}px` }, { height: `${height}px` }], { duration: 220, easing: "ease-out" });
+    dialogGrowth.onfinish = dialogGrowth.oncancel = () => {
+      dialogGrowth = null;
+      dialogHeight = dialog.open ? dialog.offsetHeight : 0;
+    };
+  }).observe(dialog);
+}
+
+const calmMotion = () => Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
+
+const backgrounds = [
+  ["glow", "Цветные пятна"], ["gradient", "Плывущий градиент"], ["dots", "Точки"], ["grid", "Сетка"], ["plain", "Без фона"],
+];
+let appearance = { background: "plain", motion: true };
+
+function applyAppearance(next) {
+  const layer = el("backdrop");
+  layer.classList.toggle("still", !next.motion);
+  if (next.background !== appearance.background) {
+    layer.classList.add("faded");
+    setTimeout(() => {
+      layer.dataset.bg = appearance.background;
+      layer.classList.remove("faded");
+    }, 200);
+  }
+  appearance = next;
+}
+
+el("appearance").onclick = () => operation("Оформление", (run, active, fail) => {
+  const save = change => {
+    applyAppearance({ ...appearance, ...change });
+    for (const tile of tiles.children) tile.setAttribute("aria-pressed", String(tile.dataset.id === appearance.background));
+    motion.disabled = appearance.background === "plain";
+    run("set_appearance", { appearance }).catch(fail);
+  };
+  const tiles = document.createElement("div");
+  tiles.className = "bg-choices";
+  tiles.append(...backgrounds.map(([id, label]) => {
+    const tile = button("", () => save({ background: id }));
+    tile.dataset.id = id;
+    tile.setAttribute("aria-pressed", String(id === appearance.background));
+    const sample = document.createElement("span");
+    sample.className = "backdrop still";
+    sample.dataset.bg = id;
+    sample.append(...[1, 2, 3].map(() => document.createElement("i")));
+    const caption = document.createElement("span");
+    caption.textContent = label;
+    tile.append(sample, caption);
+    return tile;
+  }));
+  const row = document.createElement("label");
+  row.className = "check";
+  const motion = document.createElement("input");
+  motion.type = "checkbox";
+  motion.checked = appearance.motion;
+  motion.disabled = appearance.background === "plain";
+  motion.onchange = () => save({ motion: motion.checked });
+  row.append(motion, document.createTextNode("Движение фона"));
+  const hint = document.createElement("p");
+  hint.className = "hint";
+  hint.textContent = calmMotion()
+    ? "В настройках Windows отключены эффекты анимации, поэтому фон сейчас неподвижен."
+    : "Выбор сохранится. Пока окно неактивно, фон не движется и не нагружает компьютер.";
+  operationBody.append(tiles, row, hint);
+});
+
+const watchFocus = () => el("backdrop").classList.toggle("idle", document.hidden || !document.hasFocus());
+for (const name of ["focus", "blur"]) window.addEventListener(name, watchFocus);
+document.addEventListener("visibilitychange", watchFocus);
+
 loadServers();
+request("appearance").then(({ data }) => { if (data) applyAppearance(data); });
