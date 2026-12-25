@@ -18,7 +18,9 @@ header { color: var(--text); height: 64px; padding: 0 26px; display: flex; align
 .brand { white-space: nowrap; font-size: 20px; font-weight: 700; margin-right: auto }
 .account { display: flex; gap: 14px; align-items: center; min-width: 0 }
 .account span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
-main { max-width: 1760px; margin: auto; padding: 24px }
+main { max-width: 1760px; margin: auto; padding: 24px 24px 64px }
+/* Под кнопкой в углу внизу страницы всегда остаётся свободная полоса. */
+#appearance { position: fixed; z-index: 5; right: 24px; bottom: 14px; padding: 7px 13px; font-size: 14px; box-shadow: 0 4px 14px #0006 }
 button, input { font: inherit }
 button { cursor: pointer; border: 1px solid var(--button-line); background: var(--button); color: #eaf1fb; font-weight: 500; border-radius: 12px; padding: 8px 15px; transition: background-color .2s, border-color .2s, color .2s, opacity .2s, scale .2s }
 button:active:enabled { scale: .97 }
@@ -89,7 +91,6 @@ dd { margin: 0 }
 #issue-actions { margin: 4px 0 22px }
 #navigation { margin: 0 0 16px }
 #navigation > button:not(.primary, .caret) { background: none; border-color: transparent }
-.account:not([hidden]) + #appearance { display: none }
 #navigation > button:not(.primary, .caret):hover { background: var(--tint) }
 #navigation > button[aria-pressed=true]:not(.primary, .caret) { background: var(--tint-hover); border-color: transparent; font-weight: 600 }
 #query { display: flex; gap: 8px; align-items: center; flex: 1 1 360px }
@@ -131,13 +132,14 @@ label input, label select, label textarea { font-weight: normal }
 .gadget-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 9px 16px; border-bottom: 1px solid var(--line) }
 .gadget h3 { margin: 3px 0; font-size: 14px; min-width: 0; overflow-wrap: anywhere }
 .pin { flex: none; font-size: 12px; padding: 4px 10px }
-#home { margin-top: 18px }
+#home { margin-top: 18px; transition: margin-top .55s var(--ease) }
+.split ~ #home { margin-top: 64px }
 #home-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr)); gap: 18px; align-items: start }
 @media (min-width: 721px) {
   .with-home .layout:not(.split) #tasks { max-height: max(300px, 46vh); overflow: auto; overscroll-behavior: contain }
   /* С открытой задачей список и карточка стоят рядом, как два окна одной высоты. */
   .layout > section { interpolate-size: allow-keywords; height: auto; transition: height .55s var(--ease) }
-  .split > section { height: max(420px, calc(100vh - 178px)) }
+  .split > section { height: max(420px, calc(100vh - 206px)) }
   .task-list { display: flex; flex-direction: column }
   .split #tasks { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain }
 }
@@ -299,7 +301,7 @@ form > details + button { margin-top: 20px }
 .sheet-hours { min-width: 168px; min-height: 26px; margin: 0 6px 0 auto; font-weight: 600 }
 .sheet-hours i { display: block; height: 5px; margin-top: 5px; border-radius: 3px; background: var(--raised); overflow: hidden }
 .sheet-hours b { display: block; height: 100%; width: 0; background: var(--blue); border-radius: 3px; transition: width .4s ease }
-#sheet-scroll { overflow: auto; max-height: calc(100vh - 220px); min-height: 180px; overscroll-behavior: contain; transition: opacity .2s ease }
+#sheet-scroll { overflow: auto; max-height: calc(100vh - 252px); min-height: 180px; overscroll-behavior: contain; transition: opacity .2s ease }
 /* Быстрая загрузка проходит незаметно, долгая слегка приглушает содержимое. */
 #tasks { transition: opacity .3s ease }
 .loading #sheet-scroll, #tasks.loading { opacity: .65; transition-delay: .4s }
@@ -376,7 +378,8 @@ form > details + button { margin-top: 20px }
 #list-message { margin: 0; padding: 0 14px 12px }
 @media (max-width: 720px) {
   header { padding: 0 14px }
-  main { padding: 12px }
+  main { padding: 12px 12px 64px }
+  #appearance { right: 12px }
   .layout { grid-template-columns: 1fr }
   .detail { position: static; max-height: none }
   .detail-open .task-list { display: none }

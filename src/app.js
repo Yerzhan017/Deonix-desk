@@ -1430,7 +1430,6 @@ let canNotify = false;
 setUpMore(el("more"), () => [
   ...canNotify ? [["Уведомления", showNotifications]] : [],
   ["Проверить API", checkApi],
-  ["Оформление", () => el("appearance").onclick()],
 ]);
 
 let toastTimer;
