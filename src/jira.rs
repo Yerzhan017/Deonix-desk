@@ -698,7 +698,7 @@ impl Session {
                             jql.as_deref()
                                 .filter(|value| !value.trim().is_empty())
                                 .unwrap_or(
-                                    "assignee = currentUser() ORDER BY updated DESC, key DESC",
+                                    "assignee = currentUser() AND statusCategory != 3 ORDER BY updated DESC, key DESC",
                                 ),
                         ),
                         ("fields", FIELDS),

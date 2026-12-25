@@ -10,6 +10,8 @@
 <style>
 * { box-sizing: border-box }
 :root { color-scheme: dark; color: var(--text); background: var(--page); font: 15px system-ui, sans-serif; --page: #000; --card: #1c1c1e; --raised: #2c2c2e; --text: #fff; --muted: #aeaeb2; --line: #3a3a3c; --blue: #0091ff; --tint: #002443; --tint-hover: #00345f; --fill: #0074e0 }
+html { scrollbar-gutter: stable }
+html:has(dialog[open]) { overflow: hidden }
 body { margin: 0 }
 [hidden] { display: none !important }
 header { background: var(--page); color: var(--text); height: 64px; padding: 0 26px; display: flex; align-items: center; justify-content: space-between; gap: 20px }
@@ -34,8 +36,13 @@ p, label { line-height: 1.55 }
 .hint, .muted { color: var(--muted) }
 label { display: block; font-weight: 600; margin-top: 22px }
 input { display: block; width: 100%; color: var(--text); background: var(--raised); border: 1px solid transparent; border-radius: 10px; padding: 10px 11px; margin: 7px 0 13px }
-details { margin-top: 20px }
-summary { cursor: pointer; color: var(--blue); width: max-content; max-width: 100%; border-radius: 6px }
+details { margin-top: 20px; interpolate-size: allow-keywords }
+details::details-content { height: 0; opacity: 0; overflow: clip; transition: height .3s ease, opacity .3s ease, content-visibility .3s allow-discrete }
+details[open]::details-content { height: auto; opacity: 1 }
+summary::before { content: ""; flex: none; width: 7px; height: 7px; border: solid; border-width: 0 2px 2px 0; transform: rotate(-45deg); transition: transform .3s ease }
+[open] > summary::before { transform: rotate(45deg) }
+@media (prefers-reduced-motion: reduce) { details::details-content, summary::before { transition: none } }
+summary { display: flex; align-items: center; gap: 10px; list-style: none; cursor: pointer; color: var(--blue); width: max-content; max-width: 100%; border-radius: 6px }
 summary:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px }
 details ol { margin: 12px 0; padding-left: 22px; line-height: 1.55 }
 details li { margin-bottom: 9px }
@@ -53,9 +60,11 @@ details li button { display: block; margin-top: 7px }
 .toolbar button { flex: none }
 fieldset { border: 1px solid var(--line); border-radius: 12px; margin: 14px 0 0 }
 legend { color: var(--muted); padding: 0 6px }
-.status-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 4px 12px; max-height: 200px; overflow: auto }
+.status-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 4px 12px; max-height: 200px; overflow: auto; overscroll-behavior: contain }
+.status-options + button { margin-top: 12px }
+fieldset .hint { margin: 0 0 8px; font-size: 13px }
 .status-options label { display: flex; align-items: center; gap: 7px; margin: 0; font-weight: normal }
-.status-options input { width: auto; margin: 4px 0 }
+.status-options input { order: -1; flex: none; width: auto; margin: 4px 0 }
 #back-to-list { display: none }
 .pager { border-top: 1px solid var(--line); font-size: 13px }
 #tasks button { background: none; color: var(--text); border: 0; border-top: 1px solid var(--line); border-radius: 0; display: block; width: 100%; text-align: left; padding: 12px 14px; overflow-wrap: anywhere }
@@ -68,7 +77,7 @@ legend { color: var(--muted); padding: 0 6px }
 .chip.indeterminate { background: #192c3d }
 .chip.done { background: #17351f }
 .detail.card { overflow: auto }
-.detail { padding: 22px; position: sticky; top: 12px; max-height: calc(100vh - 36px); overflow: auto; overflow-wrap: anywhere }
+.detail { padding: 22px; position: sticky; top: 12px; max-height: calc(100vh - 36px); overflow: auto; overscroll-behavior: contain; overflow-wrap: anywhere }
 dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 8px 15px; margin-bottom: 24px }
 dt { color: var(--muted) }
 dd { margin: 0 }
@@ -84,7 +93,7 @@ dialog[open] { display: flex; flex-direction: column }
 .dialog-head h2 { margin: 0 }
 #operation-close { flex: none; width: 34px; height: 34px; padding: 0; display: grid; place-items: center; background: var(--raised); color: var(--muted) }
 #operation-close:hover:enabled { background: var(--line); color: var(--text) }
-#operation-body { overflow: auto; min-height: 0; padding: 4px 22px 22px }
+#operation-body { overflow: auto; overscroll-behavior: contain; min-height: 0; padding: 4px 22px 22px }
 #operation-error { margin: 0; padding: 0 22px 18px }
 .search { margin: 0 0 12px }
 .group { margin: 16px 0 6px; font-size: 13px; color: var(--muted) }

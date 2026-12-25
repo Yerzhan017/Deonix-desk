@@ -41,6 +41,14 @@ test("фильтры по умолчанию не ограничивают пр�
   assert.equal(run("filterQuery(filterSettings)"), run("defaultJql"));
 });
 
+test("выполненные задачи видны, только если отмечен такой статус", () => {
+  const { run, call } = load();
+  const query = changes => call("filterQuery", { ...run("defaultFilters()"), ...changes });
+  assert.match(run("defaultJql"), /AND statusCategory != 3 ORDER BY/);
+  assert.equal(query({ assignee: "any" }), "statusCategory != 3 ORDER BY updated DESC, key DESC");
+  assert.equal(query({ statuses: ["10001"] }), "assignee = currentUser() AND status in (10001) ORDER BY updated DESC, key DESC");
+});
+
 test("выход сбрасывает фильтры", () => {
   const { run, el } = load();
   run('filterSettings = { assignee: "any", statuses: ["1"], projects: ["PB"], priority: "High" }');
@@ -187,10 +195,8 @@ test("инструкция по токену открывает страницу
   call("showServers", { canRemember: true, servers: [
     { url: "https://a.example/", tokenSaved: true }, { url: "https://b.example/", tokenSaved: false },
   ] });
-  assert.equal(el("token-help").open, false);
   el("server").value = "https://b.example/";
   el("server").onchange();
-  assert.equal(el("token-help").open, true);
   el("open-token-page").onclick();
   assert.deepEqual({ ...sent.at(-1), id: 0 }, { id: 0, action: "open_token_page", server: "https://b.example/" });
   el("server").value = el("new-server").value = "";

@@ -17,7 +17,9 @@ let servers = [];
 const commentDrafts = new Map();
 const mainServer = "https://jira.data-integration.ru/";
 let currentServer = mainServer;
-const defaultJql = "assignee = currentUser() ORDER BY updated DESC, key DESC";
+// 3 — номер категории «Выполнено». Он одинаков во всех Jira и не зависит от языка и названий статусов.
+const unfinished = "statusCategory != 3";
+const defaultJql = `assignee = currentUser() AND ${unfinished} ORDER BY updated DESC, key DESC`;
 const sortOptions = [
   ["key", "Ключ задачи — от большего к меньшему", "key DESC"],
   ["project", "По проекту", "project ASC, key DESC"],
@@ -154,7 +156,6 @@ function chooseServer() {
   el("remember").checked = Boolean(known?.tokenSaved);
   el("token").value = "";
   el("token").placeholder = known?.tokenSaved ? "Токен сохранён, вводить не нужно" : "";
-  el("token-help").open = !known?.tokenSaved;
 }
 
 async function loadServers() {
@@ -482,7 +483,10 @@ el("filters").onclick = () => operation("Фильтры списка задач"
   const statusList = document.createElement("div");
   statusList.className = "status-options";
   statusList.textContent = "Загрузка статусов Jira…";
-  statusField.append(legend, statusList);
+  const statusHint = document.createElement("p");
+  statusHint.className = "hint";
+  statusHint.textContent = "Если ничего не отмечено, выполненные задачи скрыты.";
+  statusField.append(legend, statusHint, statusList);
   form.append(statusField);
   const projectField = document.createElement("fieldset");
   const projectLegend = document.createElement("legend");
@@ -553,10 +557,10 @@ function filterQuery(filters) {
   if (filters.assignee === "mine") terms.push("assignee = currentUser()");
   if (filters.assignee === "unassigned") terms.push("assignee IS EMPTY");
   const statuses = filters.statuses.filter(id => /^\d+$/.test(id));
-  if (statuses.length) terms.push("status in (" + statuses.join(", ") + ")");
+  terms.push(statuses.length ? "status in (" + statuses.join(", ") + ")" : unfinished);
   if (filters.projects.length) terms.push("project in (" + filters.projects.map(escape).join(", ") + ")");
   if (filters.priority) terms.push("priority = " + escape(filters.priority));
-  return (terms.length ? terms.join(" AND ") + " " : "") + "ORDER BY updated DESC, key DESC";
+  return terms.join(" AND ") + " ORDER BY updated DESC, key DESC";
 }
 
 function looksLikeJql(text) {
