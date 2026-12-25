@@ -2,7 +2,12 @@
 
 mod jira;
 mod store;
+#[cfg(target_os = "windows")]
+mod toast;
+mod watch;
 
+#[cfg(target_os = "windows")]
+use serde_json::json;
 use std::{error::Error, path::PathBuf, sync::mpsc, thread};
 use tao::{
     dpi::LogicalSize,
@@ -36,15 +41,49 @@ fn data_dir() -> Option<PathBuf> {
     }
 }
 
+enum AppEvent {
+    Reply(jira::Reply),
+    /// Появился комментарий к задаче.
+    #[cfg(target_os = "windows")]
+    Commented(Option<String>),
+    /// Пользователь щёлкнул по уведомлению.
+    #[cfg(target_os = "windows")]
+    Open(Option<String>),
+}
+
+#[cfg(target_os = "windows")]
+fn notifier(proxy: tao::event_loop::EventLoopProxy<AppEvent>) -> Option<watch::Notifier> {
+    let toasts = toast::Toasts::new(data_dir().as_deref());
+    // Прокси нельзя использовать из нескольких потоков сразу, поэтому он под замком.
+    let proxy = std::sync::Mutex::new(proxy);
+    Some(std::sync::Arc::new(move |notice: watch::Notice| {
+        let proxy = proxy.lock().unwrap().clone();
+        let _ = proxy.send_event(AppEvent::Commented(notice.key.clone()));
+        let key = notice.key.clone();
+        toasts.show(&notice, move || {
+            let _ = proxy.send_event(AppEvent::Open(key.clone()));
+        })
+    }))
+}
+
+#[cfg(not(target_os = "windows"))]
+fn notifier(_: tao::event_loop::EventLoopProxy<AppEvent>) -> Option<watch::Notifier> {
+    None
+}
+
 fn run() -> Result<(), Box<dyn Error>> {
-    let events = EventLoopBuilder::<jira::Reply>::with_user_event().build();
+    let events = EventLoopBuilder::<AppEvent>::with_user_event().build();
     let proxy = events.create_proxy();
     let (send, receive) = mpsc::channel::<jira::Request>();
     let client = jira::Client::new()?;
+    let notify = notifier(events.create_proxy());
     thread::spawn(move || {
-        let mut session = jira::Session::new(client, store::Store::new(data_dir()));
+        let mut session = jira::Session::new(client, store::Store::new(data_dir()), notify);
         for request in receive {
-            if proxy.send_event(session.handle(request)).is_err() {
+            if proxy
+                .send_event(AppEvent::Reply(session.handle(request)))
+                .is_err()
+            {
                 break;
             }
         }
@@ -93,10 +132,20 @@ fn run() -> Result<(), Box<dyn Error>> {
         let _window = &window;
         *flow = ControlFlow::Wait;
         match event {
-            Event::UserEvent(reply) => {
+            Event::UserEvent(AppEvent::Reply(reply)) => {
                 if let Ok(json) = serde_json::to_string(&reply) {
                     let _ = view.evaluate_script(&format!("window.receiveJira({json})"));
                 }
+            }
+            #[cfg(target_os = "windows")]
+            Event::UserEvent(AppEvent::Commented(key)) => {
+                let _ = view.evaluate_script(&format!("window.commentAdded({})", json!(key)));
+            }
+            #[cfg(target_os = "windows")]
+            Event::UserEvent(AppEvent::Open(key)) => {
+                _window.set_minimized(false);
+                _window.set_focus();
+                let _ = view.evaluate_script(&format!("window.openIssue({})", json!(key)));
             }
             Event::WindowEvent {
                 event: WindowEvent::CloseRequested,

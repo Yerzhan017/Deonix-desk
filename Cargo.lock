@@ -1183,7 +1183,7 @@ dependencies = [
 
 [[package]]
 name = "jira-desk"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "base64 0.22.1",
  "open",
@@ -1192,6 +1192,7 @@ dependencies = [
  "serde_json",
  "tao",
  "tempfile",
+ "windows",
  "windows-sys 0.61.2",
  "winresource",
  "wry",

@@ -34,6 +34,69 @@ const projectOptions = [
   ["SCS", "Selena Customer Service"],
 ];
 
+const commentTemplates = [
+  ["DeoniX: взято в работу", `Добрый день!
+
+Благодарим за обращение.
+
+Ваша заявка была взята в работу специалистом технической поддержки DeoniX. При обновлении статуса или при необходимости дополнения информации, сообщим в ближайшее время.
+
+С Уважением,
+
+Отдел технической поддержки DeoniX`],
+  ["DeoniX: завершено", `Добрый день,
+
+Благодарим за обращение!
+
+Статус Вашей заявки был изменен на Done и задача успешно завершена.
+
+Просьба пройти короткий опрос, который будет направлен вскоре по итогу закрытия. Это поможет нам провести качественную оценку работы специалиста технической поддержки и учесть Ваши пожелания в дальнейшем.
+
+С Уважением,
+
+Отдел технической поддержки DeoniX`],
+  ["Kazdigital: взято в работу", `Добрый день!
+
+Благодарим за обращение.
+
+Ваша заявка была взята в работу специалистом технической поддержки Kazdigital. При обновлении статуса или при необходимости дополнения информации, сообщим в ближайшее время.
+
+С Уважением,
+
+Отдел технической поддержки Kazdigital`],
+  ["Kazdigital: завершено", `Добрый день,
+
+Благодарим за обращение!
+
+Статус Вашей заявки был изменен на Done и задача успешно завершена.
+
+Просьба оценить работу технической поддержки в шкале до 5 баллов и оставить комментарий. Это поможет нам провести качественную оценку работы специалиста технической поддержки и учесть Ваши пожелания в дальнейшем.
+
+С Уважением,
+
+Отдел технической поддержки Kazdigital`],
+  ["DeoniX, английский: взято в работу", `Good afternoon,
+
+Thank you for reaching out.
+
+Your request has been assigned to a DeoniX technical support specialist. We will inform you promptly of any status updates or if additional information is required.
+
+Sincerely,
+
+DeoniX Technical Support Department`],
+  ["DeoniX, английский: завершено", `Good afternoon,
+
+Thank you for your request!
+
+Your request status has been updated to Done, and the task has been successfully completed.
+
+Please complete a short survey, which will be sent shortly after the issue is closed. This will help us thoroughly evaluate the technical support specialist's performance and take your feedback into account in the future.
+
+Sincerely,
+
+DeoniX Technical Support Department`],
+];
+
 window.receiveJira = reply => {
   const callback = pending.get(reply.id);
   if (callback) {
@@ -158,6 +221,7 @@ el("connect").onsubmit = async event => {
   el("login").hidden = true;
   el("account").hidden = el("workspace").hidden = false;
   el("navigation").hidden = false;
+  request("notifications").then(({ data }) => { el("notifications").hidden = !data?.available; });
   loadPage(0);
 };
 
@@ -524,6 +588,7 @@ function operation(title, render) {
   operationBody.replaceChildren();
   status("operation-error");
   if (!dialog.open) dialog.showModal();
+  operationBody.scrollTop = 0;
   const active = () => dialog.open && operationId === id;
   const run = async (action, args) => {
     const result = await request(action, args);
@@ -950,13 +1015,41 @@ function resetComments() {
   status("comment-message");
 }
 
+// Пустое поле или нетронутый шаблон заменяется, свой текст сохраняется.
+function withTemplate(current, template) {
+  const text = current.trim();
+  if (!text || commentTemplates.some(([, known]) => known === text)) return template;
+  return `${current.trimEnd()}\n\n${template}`;
+}
+
 function commentForm(key) {
   const generation = issueRequest;
   const form = document.createElement("form");
+  const template = control(form, "Шаблон ответа", document.createElement("select"));
+  for (const [label, value] of [["Без шаблона", ""], ...commentTemplates]) {
+    const option = document.createElement("option");
+    option.value = value;
+    option.textContent = label;
+    template.append(option);
+  }
   const body = control(form, "Новый комментарий", document.createElement("textarea"));
+  const fit = () => {
+    body.style.height = "auto";
+    body.style.height = `${Math.min(Math.max(body.scrollHeight + 2, 84), 420)}px`;
+  };
+  template.onchange = () => {
+    if (!template.value) return;
+    body.value = withTemplate(body.value, template.value);
+    template.value = "";
+    body.oninput();
+    body.focus();
+  };
   body.required = true;
   body.value = commentDrafts.get(key) ?? "";
-  body.oninput = () => commentDrafts.set(key, body.value);
+  body.oninput = () => {
+    commentDrafts.set(key, body.value);
+    fit();
+  };
   const submit = document.createElement("button");
   submit.className = "primary";
   submit.textContent = "Добавить комментарий";
@@ -974,9 +1067,11 @@ function commentForm(key) {
       return;
     }
     body.value = "";
+    fit();
     loadComments(key);
   };
   el("comment-form").replaceChildren(form);
+  fit();
 }
 
 function assignment(key) {
@@ -1073,26 +1168,155 @@ el("new-issue").onclick = () => operation("Создание задачи", async
 });
 
 el("boards").onclick = () => operation("Доски Jira", async (run, active, fail) => {
-  async function load(start) {
-    operationBody.textContent = "Загрузка досок…";
-    const data = await run("boards", { start });
-    if (!active()) return;
-    const boards = data.values ?? [];
-    operationBody.replaceChildren();
-    for (const board of boards) {
-      const row = document.createElement("p");
-      row.append(button(board.name, () => {
-        dialog.close();
-        setList(board.name, { board: board.id });
-      }));
-      operationBody.append(row);
-    }
-    if (!boards.length) operationBody.textContent = "Нет доступных досок.";
-    if (start > 0) operationBody.append(button("Назад", () => load(Math.max(0, start - 30)).catch(fail)));
-    if (boards.length && !data.isLast) operationBody.append(button("Далее", () => load(start + boards.length).catch(fail)));
+  const search = document.createElement("input");
+  search.type = "search";
+  search.className = "search";
+  search.placeholder = "Поиск по названию";
+  search.setAttribute("aria-label", "Поиск доски по названию");
+  const list = document.createElement("div");
+  const more = button("Показать ещё", () => load(false).catch(fail));
+  more.className = "wide";
+  more.hidden = true;
+  const message = document.createElement("p");
+  message.className = "muted";
+  operationBody.append(search, list, message, more);
+  search.focus();
+
+  let favorites = [];
+  let boards = [];
+  let serial = 0;
+  let timer;
+
+  function row(board) {
+    const favorite = favorites.some(({ id }) => id === board.id);
+    const node = document.createElement("div");
+    node.className = "board";
+    const open = button("", () => {
+      dialog.close();
+      setList(board.name, { board: board.id });
+    });
+    open.className = "board-open";
+    const name = document.createElement("span");
+    name.textContent = board.name;
+    const kind = document.createElement("small");
+    kind.className = "muted";
+    kind.textContent = { scrum: "Scrum", kanban: "Kanban" }[board.type] ?? "";
+    open.append(name, kind);
+    const star = button(favorite ? "★" : "☆", async () => {
+      star.disabled = true;
+      try {
+        const { id, name, type = "" } = board;
+        const saved = await run("set_favorite_board", { board: { id, name, type }, favorite: !favorite });
+        if (!active()) return;
+        favorites = saved;
+        render();
+      } catch (error) {
+        star.disabled = false;
+        fail(error);
+      }
+    });
+    star.className = "star";
+    star.title = favorite ? "Убрать из избранного" : "В избранное";
+    star.setAttribute("aria-label", `${star.title}: ${board.name}`);
+    star.setAttribute("aria-pressed", String(favorite));
+    node.append(open, star);
+    return node;
   }
-  await load(0);
+
+  function group(title, items) {
+    if (!items.length) return [];
+    const heading = document.createElement("h3");
+    heading.className = "group";
+    heading.textContent = title;
+    const rows = document.createElement("div");
+    rows.className = "rows";
+    rows.append(...items.map(row));
+    return [heading, rows];
+  }
+
+  function render() {
+    const groups = boardGroups(favorites, boards, search.value);
+    list.replaceChildren(...group("Избранное", groups.favorites), ...group("Все доски", groups.others));
+    return groups.favorites.length + groups.others.length;
+  }
+
+  async function load(fresh) {
+    const stamp = ++serial;
+    const start = fresh ? 0 : boards.length;
+    more.disabled = true;
+    message.textContent = "Загрузка досок…";
+    let data;
+    try {
+      data = await run("boards", { start, name: search.value.trim() });
+    } catch (error) {
+      if (stamp === serial) {
+        message.textContent = "";
+        more.disabled = false;
+      }
+      throw error;
+    }
+    if (!active() || stamp !== serial) return;
+    const values = data.values ?? [];
+    boards = fresh ? values : [...boards, ...values];
+    status("operation-error");
+    const shown = render();
+    message.textContent = shown ? "" : search.value.trim() ? "Ничего не найдено." : "Нет доступных досок.";
+    more.disabled = false;
+    more.hidden = !values.length || Boolean(data.isLast);
+  }
+
+  search.oninput = () => {
+    render();
+    clearTimeout(timer);
+    timer = setTimeout(() => { if (active()) load(true).catch(fail); }, 300);
+  };
+  favorites = await run("favorite_boards") ?? [];
+  if (!active()) return;
+  render();
+  await load(true);
 });
+
+function boardGroups(favorites, boards, text) {
+  const term = text.trim().toLowerCase();
+  const matches = ({ name }) => name.toLowerCase().includes(term);
+  const chosen = new Set(favorites.map(({ id }) => id));
+  return {
+    favorites: favorites.filter(matches),
+    others: boards.filter(board => !chosen.has(board.id) && matches(board)),
+  };
+}
+
+el("notifications").onclick = () => operation("Уведомления", async (run, active, fail) => {
+  const { enabled } = await run("notifications");
+  if (!active()) return;
+  const row = document.createElement("label");
+  row.className = "check";
+  const box = document.createElement("input");
+  box.type = "checkbox";
+  box.checked = enabled;
+  box.onchange = async () => {
+    box.disabled = true;
+    try { await run("set_notifications", { enabled: box.checked }); }
+    catch (error) { fail(error); }
+    box.disabled = false;
+  };
+  row.append(box, document.createTextNode("Сообщать о новых комментариях к моим задачам"));
+  const hint = document.createElement("p");
+  hint.className = "hint";
+  hint.textContent = "Jira Desk проверяет задачи раз в минуту, пока программа открыта и вы подключены. Окно можно свернуть. О ваших собственных комментариях программа не сообщает.";
+  operationBody.append(row, hint, button("Показать пробное уведомление", async () => {
+    status("operation-error");
+    try { await run("test_notification"); } catch (error) { fail(error); }
+  }));
+});
+
+window.commentAdded = key => {
+  if (key && key === selected && !el("issue").hidden) loadComments(key);
+};
+
+window.openIssue = key => {
+  if (key && !el("workspace").hidden) loadIssue(key);
+};
 
 el("api-access").onclick = () => operation("Доступ к API Jira", async (run, active) => {
   operationBody.textContent = "Проверка API с вашей учётной записью…";

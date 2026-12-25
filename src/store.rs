@@ -17,40 +17,88 @@ pub const CAN_SAVE_TOKENS: bool = cfg!(windows);
 #[derive(Serialize, Deserialize)]
 struct Settings {
     servers: Vec<String>,
+    #[serde(default = "enabled")]
+    notifications: bool,
+    /// Избранные доски по адресу Jira.
+    #[serde(default)]
+    boards: BTreeMap<String, Vec<Board>>,
+}
+
+fn enabled() -> bool {
+    true
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Board {
+    pub id: u64,
+    pub name: String,
+    #[serde(rename = "type", default)]
+    pub kind: String,
 }
 
 pub struct Store {
     dir: Option<PathBuf>,
-    servers: Vec<String>,
+    settings: Settings,
 }
 
 impl Store {
     /// Без папки адреса запоминаются только до закрытия приложения.
     pub fn new(dir: Option<PathBuf>) -> Self {
-        let servers = dir
+        let settings = dir
             .as_ref()
             .and_then(|dir| fs::read(dir.join("settings.json")).ok())
             .and_then(|data| serde_json::from_slice::<Settings>(&data).ok())
-            .map(|settings| settings.servers)
-            .unwrap_or_else(|| vec![DEFAULT_SERVER.into()]);
-        Self { dir, servers }
+            .unwrap_or_else(|| Settings {
+                servers: vec![DEFAULT_SERVER.into()],
+                notifications: true,
+                boards: BTreeMap::new(),
+            });
+        Self { dir, settings }
     }
 
     pub fn servers(&self) -> &[String] {
-        &self.servers
+        &self.settings.servers
     }
 
     /// Последний использованный адрес становится первым.
     pub fn remember_server(&mut self, server: &str) -> Result<(), String> {
-        self.servers.retain(|known| known != server);
-        self.servers.insert(0, server.into());
-        self.save_servers()
+        self.settings.servers.retain(|known| known != server);
+        self.settings.servers.insert(0, server.into());
+        self.save()
     }
 
     pub fn forget_server(&mut self, server: &str) -> Result<(), String> {
         self.set_token(server, None)?;
-        self.servers.retain(|known| known != server);
-        self.save_servers()
+        self.settings.servers.retain(|known| known != server);
+        self.settings.boards.remove(server);
+        self.save()
+    }
+
+    pub fn notifications(&self) -> bool {
+        self.settings.notifications
+    }
+
+    pub fn set_notifications(&mut self, on: bool) -> Result<(), String> {
+        self.settings.notifications = on;
+        self.save()
+    }
+
+    pub fn favorite_boards(&self, server: &str) -> &[Board] {
+        self.settings
+            .boards
+            .get(server)
+            .map(Vec::as_slice)
+            .unwrap_or_default()
+    }
+
+    /// Новая избранная доска встаёт первой.
+    pub fn set_favorite(&mut self, server: &str, board: Board, on: bool) -> Result<(), String> {
+        let boards = self.settings.boards.entry(server.into()).or_default();
+        boards.retain(|known| known.id != board.id);
+        if on {
+            boards.insert(0, board);
+        }
+        self.save()
     }
 
     pub fn token(&self, server: &str) -> Option<String> {
@@ -95,17 +143,14 @@ impl Store {
             .unwrap_or_default()
     }
 
-    fn save_servers(&self) -> Result<(), String> {
+    fn save(&self) -> Result<(), String> {
         let Some(dir) = &self.dir else {
             return Ok(());
         };
-        let settings = Settings {
-            servers: self.servers.clone(),
-        };
-        serde_json::to_vec_pretty(&settings)
+        serde_json::to_vec_pretty(&self.settings)
             .map_err(io::Error::from)
             .and_then(|data| replace(&dir.join("settings.json"), &data))
-            .map_err(|_| "Не удалось сохранить список адресов.".into())
+            .map_err(|_| "Не удалось сохранить настройки.".into())
     }
 }
 
@@ -204,6 +249,32 @@ mod tests {
         assert_eq!(open().servers(), [DEFAULT_SERVER, "https://other.example/"]);
         open().forget_server("https://other.example/").unwrap();
         assert_eq!(open().servers(), [DEFAULT_SERVER]);
+    }
+
+    #[test]
+    fn old_settings_gain_new_options() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(
+            dir.path().join("settings.json"),
+            r#"{"servers":["https://a/"]}"#,
+        )
+        .unwrap();
+        let open = || Store::new(Some(dir.path().into()));
+        assert_eq!(open().servers(), ["https://a/"]);
+        assert!(open().notifications());
+        open().set_notifications(false).unwrap();
+        assert!(!open().notifications());
+        let board = |id| Board {
+            id,
+            name: format!("Доска {id}"),
+            kind: "kanban".into(),
+        };
+        open().set_favorite("https://a/", board(1), true).unwrap();
+        open().set_favorite("https://a/", board(2), true).unwrap();
+        assert_eq!(open().favorite_boards("https://a/"), [board(2), board(1)]);
+        assert!(open().favorite_boards("https://b/").is_empty());
+        open().set_favorite("https://a/", board(2), false).unwrap();
+        assert_eq!(open().favorite_boards("https://a/"), [board(1)]);
     }
 
     #[cfg(windows)]

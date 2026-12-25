@@ -71,7 +71,32 @@ dd { margin: 0 }
 #query { display: flex; gap: 8px; align-items: center; flex: 1 1 360px }
 #query input { margin: 0; background: var(--card) }
 ::placeholder { color: #8e8e93; opacity: 1 }
-dialog { width: min(640px, calc(100% - 30px)); max-height: 85vh; color: inherit; background: var(--card); border: 1px solid var(--line); border-radius: 22px; padding: 22px; overflow: auto }
+dialog { width: min(640px, calc(100% - 30px)); max-height: 85vh; color: inherit; background: var(--card); border: 1px solid var(--line); border-radius: 22px; padding: 0; overflow: hidden }
+dialog[open] { display: flex; flex-direction: column }
+.dialog-head { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 16px 16px 12px 22px }
+.dialog-head h2 { margin: 0 }
+#operation-close { flex: none; width: 34px; height: 34px; padding: 0; display: grid; place-items: center; background: var(--raised); color: var(--muted) }
+#operation-close:hover:enabled { background: var(--line); color: var(--text) }
+#operation-body { overflow: auto; min-height: 0; padding: 4px 22px 22px }
+#operation-error { margin: 0; padding: 0 22px 18px }
+.search { margin: 0 0 12px }
+.group { margin: 16px 0 6px; font-size: 13px; color: var(--muted) }
+.rows { background: var(--raised); border-radius: 14px; overflow: hidden }
+.board { display: flex; align-items: center }
+.board + .board { border-top: 1px solid var(--line) }
+.board button { background: none; border-radius: 0; border: 0 }
+.board button:hover:enabled { background: var(--line) }
+.board button:focus-visible { outline-offset: -2px }
+.board-open { flex: 1; min-width: 0; display: flex; justify-content: space-between; align-items: center; gap: 12px; color: var(--text); text-align: left; padding: 12px 14px; overflow-wrap: anywhere }
+.board-open small { flex: none }
+label input, label select, label textarea { font-weight: normal }
+.star { font-size: 19px; line-height: 1; padding: 11px 14px; color: var(--muted) }
+.star[aria-pressed=true] { color: #ffd60a }
+.wide { width: 100%; margin-top: 12px }
+::-webkit-scrollbar { width: 12px; height: 12px }
+::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent }
+::-webkit-scrollbar-thumb { background: #545458; background-clip: padding-box; border: 3px solid transparent; border-radius: 999px }
+::-webkit-scrollbar-thumb:hover { background-color: #7c7c80 }
 dialog::backdrop { background: #000000b3 }
 textarea, select { display: block; width: 100%; margin: 6px 0 12px; padding: 8px; font: inherit; color: var(--text); background: var(--raised); border: 1px solid transparent; border-radius: 10px }
 dialog label { margin-top: 12px }
@@ -119,6 +144,7 @@ dialog label { margin-top: 12px }
     <button id="mine">Мои задачи</button>
     <button id="new-issue">Создать задачу</button>
     <button id="boards">Доски</button>
+    <button id="notifications" hidden>Уведомления</button>
     <button id="api-access">Проверить API</button>
     <form id="query"><input id="jql" aria-label="Ключ задачи, текст или запрос JQL" placeholder="Ключ задачи, текст или запрос JQL" maxlength="3500" required><button>Найти</button></form>
   </nav>
@@ -158,10 +184,9 @@ dialog label { margin-top: 12px }
   </section>
 </main>
 <dialog id="operation">
-  <h2 id="operation-title"></h2>
+  <div class="dialog-head"><h2 id="operation-title"></h2><button id="operation-close" aria-label="Закрыть" title="Закрыть"><svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M2 2l10 10M12 2L2 12"/></svg></button></div>
   <div id="operation-body"></div>
   <p id="operation-error" class="error" role="alert" hidden></p>
-  <button id="operation-close">Закрыть</button>
 </dialog>
 <script>/* APP_SCRIPT */</script>
 </body>

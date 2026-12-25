@@ -113,3 +113,20 @@ test("без токена и без адреса запрос не уходит"
   el("connect").onsubmit({ preventDefault() {} });
   assert.equal(sent.length, before);
 });
+
+test("избранные доски идут первыми и не повторяются", () => {
+  const { call } = load();
+  const board = (id, name) => ({ id, name });
+  const groups = call("boardGroups", [board(2, "Scanners")], [board(1, "SBER"), board(2, "Scanners"), board(3, "Scanners_R7")], " scan ");
+  assert.deepEqual(Array.from(groups.favorites, ({ id }) => id), [2]);
+  assert.deepEqual(Array.from(groups.others, ({ id }) => id), [3]);
+});
+
+test("шаблон не стирает набранный текст", () => {
+  const { call, run } = load();
+  const [first, second] = run("commentTemplates.map(([, text]) => text)");
+  assert.equal(run("commentTemplates.length"), 6);
+  assert.equal(call("withTemplate", "", first), first);
+  assert.equal(call("withTemplate", first, second), second);
+  assert.equal(call("withTemplate", "Мой текст\n", first), `Мой текст\n\n${first}`);
+});

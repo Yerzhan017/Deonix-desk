@@ -1,4 +1,7 @@
-use crate::store::{Store, CAN_SAVE_TOKENS};
+use crate::{
+    store::{Board, Store, CAN_SAVE_TOKENS},
+    watch::{Notice, Notifier, Watcher},
+};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use reqwest::{blocking, header, Url};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
@@ -99,7 +102,18 @@ enum Action {
     },
     Boards {
         start: u64,
+        name: String,
     },
+    FavoriteBoards,
+    SetFavoriteBoard {
+        board: Board,
+        favorite: bool,
+    },
+    Notifications,
+    SetNotifications {
+        enabled: bool,
+    },
+    TestNotification,
     ApiAccess,
     Statuses,
     BoardIssues {
@@ -171,7 +185,7 @@ impl Client {
         format!("{}rest/{path}", self.base)
     }
 
-    fn get<T: DeserializeOwned>(
+    pub(crate) fn get<T: DeserializeOwned>(
         &self,
         path: &str,
         token: &header::HeaderValue,
@@ -392,10 +406,13 @@ pub struct Session {
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     opened_files: Vec<tempfile::TempDir>,
     prefetch: Prefetch,
+    account: String,
+    notify: Option<Notifier>,
+    watcher: Option<Watcher>,
 }
 
 impl Session {
-    pub fn new(client: Client, store: Store) -> Self {
+    pub fn new(client: Client, store: Store, notify: Option<Notifier>) -> Self {
         let prefetch = Prefetch::new();
         Self {
             client,
@@ -404,7 +421,26 @@ impl Session {
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
             opened_files: Vec::new(),
             prefetch,
+            account: String::new(),
+            notify,
+            watcher: None,
         }
+    }
+
+    fn update_watcher(&mut self) {
+        self.watcher = match (&self.token, &self.notify) {
+            (Some(token), Some(notify)) if self.store.notifications() => Some(Watcher::start(
+                self.client.clone(),
+                token.clone(),
+                self.account.clone(),
+                notify.clone(),
+            )),
+            _ => None,
+        };
+    }
+
+    fn notifications(&self) -> Value {
+        json!({ "available": self.notify.is_some(), "enabled": self.store.notifications() })
     }
 
     fn servers(&self) -> Value {
@@ -462,6 +498,8 @@ impl Session {
                 let account: Account = client.get("myself", &header, &[])?;
                 self.client = client;
                 self.token = Some(header);
+                self.account = account.name.unwrap_or_default();
+                self.update_watcher();
                 let saved = self.store.remember_server(&server).and_then(|()| {
                     self.store
                         .set_token(&server, remember.then_some(token.as_str()))
@@ -472,8 +510,36 @@ impl Session {
                     "warning": saved.err(),
                 }));
             }
+            Action::Notifications => return Ok(self.notifications()),
+            Action::SetNotifications { enabled } => {
+                let saved = self.store.set_notifications(enabled);
+                self.update_watcher();
+                saved?;
+                return Ok(self.notifications());
+            }
+            Action::TestNotification => {
+                let notify = self
+                    .notify
+                    .as_ref()
+                    .ok_or("Уведомления доступны только в Windows.")?;
+                notify(Notice {
+                    key: None,
+                    title: "Jira Desk".into(),
+                    lines: vec!["Уведомления работают.".into()],
+                })?;
+                return Ok(Value::Null);
+            }
+            Action::FavoriteBoards => {
+                return Ok(json!(self.store.favorite_boards(&self.client.base)));
+            }
+            Action::SetFavoriteBoard { board, favorite } => {
+                self.store
+                    .set_favorite(&self.client.base, board, favorite)?;
+                return Ok(json!(self.store.favorite_boards(&self.client.base)));
+            }
             Action::Disconnect => {
                 self.token = None;
+                self.update_watcher();
                 self.prefetch.clear();
                 #[cfg(not(any(target_os = "android", target_os = "ios")))]
                 self.opened_files.clear();
@@ -647,11 +713,14 @@ impl Session {
                     json!({ "fields": fields }),
                 )
             }
-            Action::Boards { start } => self.client.get_api(
-                "agile/1.0/board",
-                token,
-                &[("startAt", &start.to_string()), ("maxResults", "30")],
-            ),
+            Action::Boards { start, name } => {
+                let start = start.to_string();
+                let mut query = vec![("startAt", start.as_str()), ("maxResults", "50")];
+                if !name.trim().is_empty() {
+                    query.push(("name", name.trim()));
+                }
+                self.client.get_api("agile/1.0/board", token, &query)
+            }
             Action::ApiAccess => {
                 let resources: [(&str, &str, &[(&str, &str)]); 5] = [
                     ("Профиль", "api/2/myself", &[]),
@@ -902,6 +971,7 @@ fn valid_key(key: &str) -> bool {
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Account {
+    name: Option<String>,
     display_name: String,
 }
 
@@ -1050,7 +1120,13 @@ mod tests {
             })
         });
         let dir = tempfile::tempdir().unwrap();
-        let open = || Session::new(Client::new().unwrap(), Store::new(Some(dir.path().into())));
+        let open = || {
+            Session::new(
+                Client::new().unwrap(),
+                Store::new(Some(dir.path().into())),
+                None,
+            )
+        };
         let mut session = open();
         let connected = session
             .execute(Action::Connect {

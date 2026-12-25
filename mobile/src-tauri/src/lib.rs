@@ -2,6 +2,10 @@
 mod jira;
 #[path = "../../../src/store.rs"]
 mod store;
+// На телефоне уведомлений пока нет, поэтому часть модуля не используется.
+#[allow(dead_code)]
+#[path = "../../../src/watch.rs"]
+mod watch;
 
 use std::{sync::mpsc, thread};
 use tauri::{Manager, State};
@@ -42,7 +46,7 @@ pub fn run() {
                 let Ok(client) = jira::Client::new() else {
                     return;
                 };
-                let mut session = jira::Session::new(client, store);
+                let mut session = jira::Session::new(client, store, None);
                 for job in receive {
                     let _ = job.reply.send(session.handle(job.request));
                 }
