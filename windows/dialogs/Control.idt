@@ -1,0 +1,54 @@
+Dialog_	Control	Type	X	Y	Width	Height	Attributes	Property	Text	Control_Next	Help
+s72	s50	s20	i2	i2	i2	i2	I4	S72	L0	S50	L50
+Control	Dialog_	Control
+StartDlg	Icon	Icon	20	18	36	36	7340035		AppIcon		
+StartDlg	Heading	Text	68	26	242	24	65539		{\Title}[ProductName] [ProductVersion]		
+StartDlg	Line	Line	0	140	330	0	1				
+StartDlg	About	Text	20	66	290	26	3		Программа установится для вашей учётной записи Windows. Права администратора не нужны.		
+StartDlg	DesktopIcon	CheckBox	20	102	290	18	3	DESKTOPICON	Показать иконку на рабочем столе	Install	
+StartDlg	Install	PushButton	160	152	70	18	3		Установить	Cancel	
+StartDlg	Cancel	PushButton	240	152	70	18	3		Отмена	DesktopIcon	
+RepairDlg	Icon	Icon	20	18	36	36	7340035		AppIcon		
+RepairDlg	Heading	Text	68	26	242	24	65539		{\Title}Программа уже установлена		
+RepairDlg	Line	Line	0	140	330	0	1				
+RepairDlg	About	Text	20	66	290	40	3		Можно восстановить её файлы или удалить программу. При удалении сотрутся и сохранённые токены.		
+RepairDlg	Repair	PushButton	80	152	70	18	3		Восстановить	Remove	
+RepairDlg	Remove	PushButton	160	152	70	18	3		Удалить	Cancel	
+RepairDlg	Cancel	PushButton	240	152	70	18	3		Отмена	Repair	
+ProgressDlg	Icon	Icon	20	18	36	36	7340035		AppIcon		
+ProgressDlg	Heading	Text	68	26	242	24	65539		{\Title}Подождите…		
+ProgressDlg	Line	Line	0	140	330	0	1				
+ProgressDlg	Progress	ProgressBar	20	84	290	10	65537				
+ProgressDlg	Cancel	PushButton	240	152	70	18	3		Отмена	Cancel	
+DoneDlg	Icon	Icon	20	18	36	36	7340035		AppIcon		
+DoneDlg	Heading	Text	68	26	242	24	65539		{\Title}Готово		
+DoneDlg	Line	Line	0	140	330	0	1				
+DoneDlg	About	Text	20	66	290	40	3		Откройте Deonix Desk из меню «Пуск».		
+DoneDlg	Close	PushButton	240	152	70	18	3		Закрыть	Close	
+CancelDlg	Icon	Icon	20	18	36	36	7340035		AppIcon		
+CancelDlg	Heading	Text	68	26	242	24	65539		{\Title}Установка отменена		
+CancelDlg	Line	Line	0	140	330	0	1				
+CancelDlg	About	Text	20	66	290	40	3		Чтобы продолжить, запустите установщик ещё раз.		
+CancelDlg	Close	PushButton	240	152	70	18	3		Закрыть	Close	
+FailDlg	Icon	Icon	20	18	36	36	7340035		AppIcon		
+FailDlg	Heading	Text	68	26	242	24	65539		{\Title}Не получилось		
+FailDlg	Line	Line	0	140	330	0	1				
+FailDlg	About	Text	20	66	290	40	3		Установка прервана из-за ошибки. Закройте Deonix Desk и запустите установщик ещё раз.		
+FailDlg	Close	PushButton	240	152	70	18	3		Закрыть	Close	
+DoneDlg	Removed	Text	20	66	290	40	2		Программа удалена.		
+FilesInUse	Icon	Icon	20	18	36	36	7340035		AppIcon		
+FilesInUse	Heading	Text	68	26	242	24	65539		{\Title}Закройте программу		
+FilesInUse	Line	Line	0	140	330	0	1				
+FilesInUse	About	Text	20	62	290	24	3		Эти программы мешают установке. Закройте их и нажмите «Повторить».		
+FilesInUse	List	ListBox	20	90	290	42	7	FileInUseProcess			
+FilesInUse	Retry	PushButton	80	152	70	18	3		Повторить	Ignore	
+FilesInUse	Ignore	PushButton	160	152	70	18	3		Пропустить	Exit	
+FilesInUse	Exit	PushButton	240	152	70	18	3		Отмена	Retry	
+ErrorDlg	ErrorText	Text	20	15	230	55	3				
+ErrorDlg	Y	PushButton	100	80	62	17	3		Да	N	
+ErrorDlg	N	PushButton	100	80	62	17	3		Нет	O	
+ErrorDlg	O	PushButton	100	80	62	17	3		ОК	R	
+ErrorDlg	R	PushButton	100	80	62	17	3		Повторить	I	
+ErrorDlg	I	PushButton	100	80	62	17	3		Пропустить	A	
+ErrorDlg	A	PushButton	100	80	62	17	3		Прервать	C	
+ErrorDlg	C	PushButton	100	80	62	17	3		Отмена	Y	

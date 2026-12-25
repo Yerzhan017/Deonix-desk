@@ -20,8 +20,14 @@ sign dist/files/DeonixDesk.exe
 
 msi=DeonixDesk-$version-x64.msi
 wixl -a x64 -D Version="$version" -D Files=dist/files -o "dist/$msi" windows/installer.wxs
-# wixl не умеет RemoveFile. 3 означает «и при установке, и при удалении».
-msibuild "dist/$msi" -q "INSERT INTO \`RemoveFile\` (\`FileKey\`, \`Component_\`, \`FileName\`, \`DirProperty\`, \`InstallMode\`) VALUES ('Tokens', 'Program', 'tokens.dat', 'TOKENSDIR', 3)"
+# Чего не умеет wixl, добавляем в готовый файл: сначала кодировку, потом окна.
+msibuild "dist/$msi" -i windows/dialogs/_ForceCodepage.idt
+set --
+for table in windows/dialogs/[A-Z]*.idt; do set -- "$@" -i "$table"; done
+while IFS= read -r query; do
+  case $query in ''|--*) ;; *) set -- "$@" -q "$query" ;; esac
+done < windows/dialogs/extra.sql
+msibuild "dist/$msi" "$@"
 sign "dist/$msi"
 (cd dist && sha256sum "$msi" > "$msi.sha256")
 echo "dist/$msi"

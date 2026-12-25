@@ -1,0 +1,5 @@
+TextStyle	FaceName	Size	Color	StyleBits
+s72	s32	i2	I4	I2
+TextStyle	TextStyle
+Normal	Segoe UI	9		
+Title	Segoe UI	14		

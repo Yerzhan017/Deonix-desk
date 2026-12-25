@@ -1,0 +1,4 @@
+Condition	Description
+s255	l255
+LaunchCondition	Condition
+NOT WIX_DOWNGRADE_DETECTED	Уже установлена более новая версия Deonix Desk.

@@ -11,12 +11,26 @@
          при обновлении остаётся. Само удаление файла добавляет build.sh. -->
     <CustomAction Id="KeepTokens" Property="TOKENSDIR" Value="[TempFolder]DeonixDesk-none"/>
     <CustomAction Id="DropTokens" Property="TOKENSDIR" Value="[AppDataFolder]DeonixDesk"/>
+
+    <!-- Нужна ли иконка на рабочем столе. При обновлении остаётся прежний выбор.
+         Без окон его можно задать так: msiexec /i файл.msi /qn DESKTOPICON=0 -->
+    <Property Id="DESKTOPICON" Secure="yes"/>
+    <Property Id="HADDESKTOPICON">
+      <RegistrySearch Id="HadDesktopIcon" Root="HKCU" Key="Software\DeoniX\Deonix Desk" Name="DesktopShortcut" Type="raw"/>
+    </Property>
+    <CustomAction Id="WantDesktopIcon" Property="DESKTOPICON" Value="1"/>
+
+    <InstallUISequence>
+      <Custom Action="WantDesktopIcon" After="AppSearch">NOT DESKTOPICON AND (HADDESKTOPICON OR (NOT Installed AND NOT WIX_UPGRADE_DETECTED))</Custom>
+    </InstallUISequence>
     <InstallExecuteSequence>
+      <Custom Action="WantDesktopIcon" After="AppSearch">UILevel &lt; 5 AND NOT DESKTOPICON AND (HADDESKTOPICON OR (NOT Installed AND NOT WIX_UPGRADE_DETECTED))</Custom>
       <Custom Action="KeepTokens" After="LaunchConditions">1</Custom>
       <Custom Action="DropTokens" After="KeepTokens">(NOT Installed AND NOT WIX_UPGRADE_DETECTED) OR (REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE)</Custom>
     </InstallExecuteSequence>
     <Media Id="1" Cabinet="app.cab" EmbedCab="yes"/>
     <Icon Id="app.ico" SourceFile="assets/icon.ico"/>
+    <Binary Id="AppIcon" SourceFile="assets/icon.ico"/>
     <Property Id="ARPPRODUCTICON" Value="app.ico"/>
     <Property Id="ARPNOMODIFY" Value="1"/>
     <!-- wixl не записывает версии файлов, поэтому при обновлении заменяем все файлы. -->
