@@ -128,6 +128,12 @@ enum Action {
         jql: Option<String>,
     },
     LogTime(LogTime),
+    /// Отправляет период табеля на утверждение.
+    SubmitPeriod {
+        date: String,
+        reviewer: String,
+        comment: String,
+    },
     Appearance,
     SetAppearance {
         appearance: Appearance,
@@ -243,6 +249,20 @@ enum Report {
         from: String,
         to: String,
     },
+    /// Последние периоды табеля со статусами, начиная с периода, в который попадает дата.
+    Periods {
+        date: String,
+        count: u32,
+    },
+    /// Кого Tempo предлагает в утверждающие.
+    Reviewers,
+    FindUsers {
+        name: String,
+    },
+    ApprovalLog {
+        from: String,
+        to: String,
+    },
     /// Что ещё можно указать при списании времени на задачу.
     TimeOptions {
         key: String,
@@ -333,6 +353,28 @@ impl Report {
                     .ok();
                 Ok(json!({ "worklogs": worklogs, "schedule": schedule }))
             }
+            Self::Periods { date, count } => client.get_api(
+                "tempo-timesheets/4/timesheet-approval/approval-statuses",
+                token,
+                &[
+                    ("userKey", user),
+                    ("periodStartDate", &date),
+                    ("numberOfPeriods", &count.to_string()),
+                ],
+            ),
+            Self::Reviewers => {
+                client.get_api(&approval_path(user, "suggestedreviewers")?, token, &[])
+            }
+            Self::FindUsers { name } => client.get(
+                "user/search",
+                token,
+                &[("username", &name), ("maxResults", "20")],
+            ),
+            Self::ApprovalLog { from, to } => client.get_api(
+                &approval_path(user, "log")?,
+                token,
+                &[("from", &from), ("to", &to)],
+            ),
             Self::TimeOptions { key } => {
                 let issue: Value = client.get(
                     &issue_path(&key)?,
@@ -367,6 +409,16 @@ impl Report {
             }
         }
     }
+}
+
+fn approval_path(user: &str, page: &str) -> Result<String, String> {
+    let plain = |c: char| c.is_alphanumeric() || "-_.@".contains(c);
+    if user.is_empty() || !user.chars().all(plain) {
+        return Err("Не удалось определить ключ пользователя Jira.".into());
+    }
+    Ok(format!(
+        "tempo-timesheets/4/timesheet-approval/user/{user}/{page}"
+    ))
 }
 
 /// Оставляет от ответа Jira то, что нужно для показа: место, вид и настройки гаджетов.
@@ -1076,6 +1128,25 @@ impl Session {
                 )?;
                 Ok(json!(page))
             }
+            Action::SubmitPeriod {
+                date,
+                reviewer,
+                comment,
+            } => self
+                .client
+                .post(
+                    "tempo-timesheets/4/timesheet-approval",
+                    token,
+                    json!({
+                        "user": { "key": self.user_key },
+                        "period": { "dateFrom": date },
+                        "action": { "name": "submit", "comment": comment, "reviewer": { "key": reviewer } },
+                    }),
+                )
+                .map_err(|error| match error.as_str() {
+                    TIMED_OUT => "Jira не ответила вовремя. Табель мог отправиться, поэтому сначала проверьте его статус.".into(),
+                    _ => error,
+                }),
             Action::LogTime(entry) => entry.send(&self.client, token, &self.user_key),
             Action::Upload {
                 key,
@@ -1544,6 +1615,28 @@ mod tests {
         let error = entry(json!({})).send(&client, &token, "u").unwrap_err();
         assert!(error.contains("Период закрыт"), "{error}");
         assert_eq!(server.join().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn period_is_submitted_to_the_chosen_reviewer() {
+        let (client, token, server) = serve(vec![(200, "{}")]);
+        let mut session = Session::new(client, Store::new(None), None);
+        session.token = Some(token);
+        session.user_key = "JIRAUSER1".into();
+        let request = json!({ "id": 1, "action": "submit_period", "date": "2026-12-21", "reviewer": "boss", "comment": "" });
+        session
+            .execute(serde_json::from_value::<Request>(request).unwrap().action)
+            .unwrap();
+        let requests = server.join().unwrap();
+        assert!(requests[0].starts_with("POST /rest/tempo-timesheets/4/timesheet-approval "));
+        assert_eq!(
+            body(&requests[0]),
+            json!({
+                "user": { "key": "JIRAUSER1" }, "period": { "dateFrom": "2026-12-21" },
+                "action": { "name": "submit", "comment": "", "reviewer": { "key": "boss" } },
+            })
+        );
+        assert!(approval_path("../x", "log").is_err());
     }
 
     #[test]

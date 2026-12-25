@@ -233,7 +233,7 @@ test("время понимается в разных записях", () => {
 
 test("табель складывает записи по задачам и дням", () => {
   const { call } = load();
-  const entry = (key, day, seconds) => ({ issue: { key, summary: key }, startDate: `${day} 09:00:00.000`, timeSpentSeconds: seconds });
+  const entry = (key, day, seconds) => ({ issue: { key, summary: key }, started: `${day} 00:00:00.000`, timeSpentSeconds: seconds });
   const { rows, totals, total } = call("sheetRows", [
     entry("PB-10", "2026-12-01", 3600), entry("PB-9", "2026-12-01", 1800), entry("PB-10", "2026-12-01", 1800), entry("PB-10", "2026-12-02", 7200),
   ]);
@@ -256,6 +256,17 @@ test("выходные и праздники берутся из графика,
   assert.doesNotMatch(days[4].className, /off/);
   assert.match(days[15].className, /holiday/);
   assert.equal(days[15].title, "16.12.2026, День независимости");
+});
+
+test("периоды табеля идут от новых к старым, дата понимается в обоих видах", () => {
+  const { call, run } = load();
+  assert.equal(call("tempoDate", { year: 2026, monthOfYear: 1, dayOfMonth: 5 }), "2026-01-05");
+  assert.equal(call("tempoDate", 5), null);
+  const day = shift => { const date = new Date(); date.setDate(date.getDate() + shift); return call("isoDate", date); };
+  const item = (from, to, status) => ({ status, workedSeconds: 7200, requiredSeconds: 3600, period: { dateFrom: from, dateTo: to } });
+  const periods = call("readPeriods", [item(day(-9), day(-3), "approved"), item(day(-2), day(4), "ready_to_submit"), { status: "open" }]);
+  assert.deepEqual(Array.from(periods, ({ current, status }) => [current, status]), [[true, "ready_to_submit"], [false, "approved"]]);
+  assert.deepEqual(Array.from(periods, run("canSubmit")), [true, false]);
 });
 
 test("ключ задачи берётся из начала строки", () => {

@@ -251,30 +251,58 @@ form > details + button { margin-top: 20px }
 .sheet-hours b { display: block; height: 100%; width: 0; background: var(--blue); border-radius: 3px; transition: width .4s ease }
 #sheet-scroll { overflow: auto; max-height: calc(100vh - 220px); min-height: 180px; overscroll-behavior: contain; transition: opacity .2s ease }
 .loading #sheet-scroll { opacity: .45 }
-.sheet { border-collapse: separate; border-spacing: 0; font-size: 13px }
-.sheet .sheet-issue { font-size: 14px }
-.sheet th, .sheet td { padding: 0; height: 46px; min-width: 33px; text-align: center; vertical-align: middle; border-bottom: 1px solid var(--line); border-left: 1px solid #2a2a2c; background: var(--card); box-shadow: none }
-.sheet thead th { top: 0; z-index: 2; height: 48px }
-.sheet th small { display: block; font-size: 11px; font-weight: 400 }
-.sheet .sheet-issue { position: sticky; left: 0; z-index: 1; width: 100%; min-width: 230px; max-width: 420px; padding: 0 14px; text-align: left; border-left: 0; color: var(--text) }
+.sheet { table-layout: fixed; width: 100%; min-width: 1370px; border-collapse: separate; border-spacing: 0; font-size: 14px }
+.col-issue { width: clamp(250px, 21vw, 460px) }
+.col-sum { width: 86px }
+.sheet th, .sheet td { padding: 0; height: 52px; text-align: center; vertical-align: middle; border-bottom: 1px solid #2c2c2e; background: var(--card); box-shadow: none; transition: background-color .15s }
+.sheet thead th { top: 0; z-index: 2; height: 56px; font-size: 15px }
+.sheet th small { display: block; margin-bottom: 2px; font-size: 11px; font-weight: 400 }
+.sheet .sheet-issue { position: sticky; left: 0; z-index: 1; padding: 0 14px; text-align: left; font-size: 14px; color: var(--text); box-shadow: inset -1px 0 #2c2c2e }
 .sheet thead .sheet-issue { z-index: 3 }
-.sheet .sheet-sum { min-width: 80px; font-weight: 600 }
-.sheet tfoot th, .sheet tfoot td { position: sticky; bottom: 0; z-index: 2; border: 0; border-top: 1px solid var(--line); border-left: 1px solid #2a2a2c; font-weight: 600 }
-.sheet tfoot .sheet-issue { z-index: 3; border-left: 0 }
-.sheet-name { display: flex; align-items: center; gap: 10px; font-weight: 400 }
-.sheet-name .type-mark { flex: none }
-.sheet-name > div { min-width: 0; padding: 5px 0; line-height: 1.35 }
-.sheet-name div > span { display: block; max-width: clamp(160px, 15vw, 330px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.sheet .sheet-sum { font-size: 14px; font-weight: 600 }
+.sheet tfoot th, .sheet tfoot td { position: sticky; bottom: 0; z-index: 2; border: 0; border-top: 1px solid var(--line); font-weight: 600 }
+.sheet tfoot .sheet-issue { z-index: 3 }
+.sheet-name { display: flex; align-items: center; gap: 12px; font-weight: 400 }
+.sheet-name .type-mark { flex: none; width: 22px; height: 22px; border-radius: 6px }
+.sheet-name > div { min-width: 0; padding: 7px 0; line-height: 1.35 }
+.sheet-name div > span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere }
 .sheet-name .link { font-size: 13px }
-.sheet .off { background: #29292c }
-.sheet .holiday { background: #45201f }
+.sheet .off { background: #242427 }
+.sheet .holiday { background: #3a2022 }
 .sheet thead .holiday { color: #ff8a80 }
+.sheet tbody tr:hover > * { background: #262629 }
+.sheet tbody tr:hover > .off { background: #2d2d31 }
+.sheet tbody tr:hover > .holiday { background: #45272a }
 .sheet .today { box-shadow: inset 2px 0 var(--blue), inset -2px 0 var(--blue) }
 .sheet thead .today { color: var(--blue); box-shadow: inset 2px 0 var(--blue), inset -2px 0 var(--blue), inset 0 2px var(--blue) }
 .sheet tfoot .today { box-shadow: inset 2px 0 var(--blue), inset -2px 0 var(--blue), inset 0 -2px var(--blue) }
-.sheet td button { display: block; width: 100%; height: 45px; padding: 0; border-radius: 0; background: none; color: var(--text) }
-.sheet td button:hover { background: #ffffff1c }
+.sheet td button { display: block; width: calc(100% - 6px); max-width: 64px; height: 34px; margin: auto; padding: 0; border-radius: 9px; background: none; color: var(--text) }
+.sheet td .filled { background: #0a5cad; font-weight: 600 }
+.sheet td .filled:hover { background: #0f6fce }
+.sheet td .empty { color: transparent }
+.sheet td .empty:hover { background: #ffffff1a; color: var(--muted) }
 .sheet td button:focus-visible { outline-offset: -2px }
+.sheet tfoot .full { color: #6fd48b }
+.sheet tfoot .short { color: #ffb340 }
+.caret::after { content: ""; display: inline-block; width: 7px; height: 7px; margin: 0 0 3px 10px; border: solid; border-width: 0 2px 2px 0; transform: rotate(45deg); transition: transform .2s ease }
+.caret[aria-expanded=true]::after { transform: translateY(4px) rotate(-135deg) }
+#periods { position: fixed; inset: auto; width: min(560px, calc(100% - 24px)); max-height: min(75vh, 640px); overflow: auto; margin: 0; padding: 20px 22px; border: 1px solid var(--line); border-radius: 22px; background: var(--card); color: var(--text); box-shadow: 0 18px 50px #000000a0; opacity: 0; translate: 0 -10px; transition: opacity .18s ease, translate .18s ease, display .18s allow-discrete, overlay .18s allow-discrete }
+#periods:popover-open { opacity: 1; translate: none }
+@starting-style { #periods:popover-open { opacity: 0; translate: 0 -10px } }
+#periods h2 { font-size: 18px; margin-bottom: 6px }
+.period { padding: 14px 0; border-bottom: 1px solid var(--line); animation: rise .2s ease-out }
+.period-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; min-height: 38px }
+.period-head > :last-child:not(:nth-child(2)) { margin-left: auto }
+.badge { font-size: 12px; font-weight: 600; padding: 3px 10px; border-radius: 999px; background: var(--raised); color: var(--text) }
+.badge.ready { background: #0a3d70; color: #9dd0ff }
+.badge.waiting { background: #4a3510; color: #ffd08a }
+.badge.approved { background: #17402a; color: #86e3a3 }
+.ahead { color: #6fd48b }
+.behind, .warning { color: #ffb340 }
+.period-bar { display: block; height: 6px; margin: 8px 0; border-radius: 3px; background: var(--raised); overflow: hidden }
+.period-bar b { display: block; height: 100%; border-radius: 3px; background: var(--blue) }
+.period-foot { display: flex; justify-content: space-between; gap: 14px; font-size: 13px; color: var(--muted) }
+#periods .actions { justify-content: space-between; margin: 14px 0 0 }
 @media (prefers-reduced-motion: reduce) {
   *, ::before, ::after, ::backdrop, ::details-content { animation-duration: .01ms !important; transition-duration: .01ms !important }
   .backdrop i { animation: none !important }
@@ -358,6 +386,7 @@ form > details + button { margin-top: 20px }
       <button id="sheet-now">Текущий месяц</button>
       <button id="sheet-refresh">Обновить</button>
       <div class="sheet-hours"><span id="sheet-total"></span><i><b id="sheet-progress"></b></i></div>
+      <button id="periods-open" class="caret" aria-expanded="false" aria-controls="periods">Отправить текущий период</button>
       <button id="sheet-log" class="primary">Списать время</button>
     </div>
     <p id="sheet-message" role="status" hidden></p>
@@ -406,6 +435,12 @@ form > details + button { margin-top: 20px }
   <div id="operation-body"></div>
   <p id="operation-error" class="error" role="alert" hidden></p>
 </dialog>
+<div id="periods" popover aria-label="Недавние табели">
+  <h2>Недавние табели</h2>
+  <p id="period-message" role="status" hidden></p>
+  <div id="period-list"></div>
+  <div class="actions"><button id="period-more">Загрузить больше</button><button id="period-log">Журнал утверждения</button></div>
+</div>
 <div id="toast" popover="manual" role="status"></div>
 <script>/* APP_SCRIPT */</script>
 <script>/* DASHBOARD_SCRIPT */</script>

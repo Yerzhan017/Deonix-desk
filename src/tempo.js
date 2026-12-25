@@ -40,8 +40,9 @@ function sheetRows(worklogs) {
   const rows = new Map();
   const totals = {};
   let total = 0;
-  for (const { issue = {}, startDate = "", timeSpentSeconds = 0, comment } of worklogs) {
-    const day = startDate.slice(0, 10);
+  for (const { issue = {}, started, startDate, timeSpentSeconds = 0, comment } of worklogs) {
+    // В документации Tempo поле называется startDate, а сервер присылает started.
+    const day = String(started ?? startDate ?? "").slice(0, 10);
     const row = rows.get(issue.key) ?? { key: issue.key ?? "—", summary: issue.summary ?? "", type: issue.issueType, total: 0, days: {} };
     const cell = row.days[day] ??= { seconds: 0, comments: [] };
     cell.seconds += timeSpentSeconds;
@@ -69,9 +70,20 @@ function sheetDays(month, schedule) {
     return {
       id, number: index + 1, weekday: dayNames[date.getDay()],
       className: [holiday ? "holiday" : off ? "off" : "", id === today ? "today" : ""].filter(Boolean).join(" "),
+      required: plan?.requiredSeconds ?? 0, past: id < today,
       title: [shortDate(id), holiday && (plan.holiday?.name || "Праздник")].filter(Boolean).join(", "),
     };
   });
+}
+
+/** Подпись и цвет итога за день: меньше нормы в прошедший день или норма выполнена. */
+function dayTotal(day, seconds = 0) {
+  const short = day.past && seconds < day.required;
+  const mark = short ? "short" : day.required && seconds >= day.required ? "full" : "";
+  return {
+    text: seconds || short ? hours(seconds) : "", mark,
+    title: day.required ? `${day.title}: ${hours(seconds)} из ${hours(day.required)} ч` : day.title,
+  };
 }
 
 function drawSheet({ worklogs, schedule }) {
@@ -92,16 +104,21 @@ function drawSheet({ worklogs, schedule }) {
     name.title = row.summary;
     return node("tr", "", node("th", "sheet-issue", name), node("td", "sheet-sum", hours(row.total)), ...days.map(day => {
       const entry = row.days[day.id];
-      const open = button(entry ? hours(entry.seconds) : "", () => logTime({ key: row.key, summary: row.summary, date: day.id }));
+      const open = button(entry ? hours(entry.seconds) : "+", () => logTime({ key: row.key, summary: row.summary, date: day.id }));
       open.title = [`${row.key}, ${day.title}`, ...entry?.comments ?? ["Нажмите, чтобы списать время"]].join("\n");
       open.setAttribute("aria-label", `${row.key}, ${day.title}: ${entry ? `${hours(entry.seconds)} ч` : "списать время"}`);
+      open.className = entry ? "filled" : "empty";
       if (!entry) open.tabIndex = -1;
       return node("td", day.className, open);
     }));
   });
   const foot = node("tr", "", node("th", "sheet-issue", "Всего"), node("td", "sheet-sum", hours(total)),
-    ...days.map(day => node("td", day.className, totals[day.id] ? hours(totals[day.id]) : "")));
-  el("sheet-table").replaceChildren(node("thead", "", head), node("tbody", "", ...body), node("tfoot", "", foot));
+    ...days.map(day => {
+      const { text, mark, title } = dayTotal(day, totals[day.id]);
+      return cell("td", { className: day.className, title }, node("span", mark, text));
+    }));
+  const columns = node("colgroup", "", node("col", "col-issue"), node("col", "col-sum"), ...days.map(() => node("col")));
+  el("sheet-table").replaceChildren(columns, node("thead", "", head), node("tbody", "", ...body), node("tfoot", "", foot));
   el("sheet-scroll").hidden = false;
   status("sheet-message", rows.length ? "" : "В этом месяце время ещё не записано.");
 }
@@ -139,6 +156,7 @@ function showMonth(shift) {
 function resetSheet() {
   sheetRun++;
   sheetMonth = null;
+  hidePeriods();
   el("sheet-table").replaceChildren();
   el("sheet-scroll").hidden = true;
   el("sheet-total").textContent = "";
@@ -156,6 +174,186 @@ el("sheet-next").onclick = () => showMonth(1);
 el("sheet-now").onclick = () => showMonth(0);
 el("sheet-refresh").onclick = loadSheet;
 el("sheet-log").onclick = () => logTime({});
+
+const periodStatuses = {
+  open: ["Открыт", ""], ready_to_submit: ["Готово к отправке", "ready"],
+  waiting_for_approval: ["Ожидает утверждения", "waiting"], approved: ["Утверждено", "approved"],
+};
+const approvalActions = {
+  submit: "Отправлено", approve: "Утверждено", reject: "Отклонено", reopen: "Открыто заново", migrated: "Перенесено",
+};
+let periodCount = 3;
+let periodRun = 0;
+
+/** Tempo отдаёт даты строкой или частями, понимаем оба вида. */
+function tempoDate(value) {
+  if (typeof value === "string") return /^\d{4}-\d{2}-\d{2}/.exec(value)?.[0] ?? null;
+  if (!value?.year) return null;
+  return `${value.year}-${pad(value.monthOfYear)}-${pad(value.dayOfMonth)}`;
+}
+
+/** Первый список внутри ответа: Tempo заворачивает их по-разному. */
+function listOf(value) {
+  if (Array.isArray(value)) return value;
+  if (!value || typeof value !== "object") return [];
+  return Object.values(value).find(Array.isArray) ?? [];
+}
+
+function readPeriods(data) {
+  const today = isoDate(new Date());
+  return listOf(data).map(item => ({
+    from: tempoDate(item.period?.dateFrom), to: tempoDate(item.period?.dateTo),
+    status: String(item.status ?? "").toLowerCase(),
+    worked: item.workedSeconds ?? 0, required: item.requiredSeconds ?? 0,
+    reviewer: item.action?.reviewer ?? null,
+  })).filter(item => item.from && item.to)
+    .sort((a, b) => a.from < b.from ? 1 : -1)
+    .map(item => ({ ...item, current: item.from <= today && today <= item.to }));
+}
+
+const canSubmit = ({ status }) => status === "open" || status === "ready_to_submit";
+
+function periodCard(period, index, periods) {
+  const previous = index > 0 && periods[index - 1].current;
+  const name = period.current ? "Текущий период" : previous ? "Предыдущий период" : `Период ${shortDate(period.from)}`;
+  const [label, mark] = periodStatuses[period.status] ?? [period.status, ""];
+  const head = node("div", "period-head", node("strong", "", name), node("span", `badge ${mark}`, label));
+  if (canSubmit(period)) {
+    const send = button("Отправить", () => submitPeriod(period, periods));
+    if (period.current) send.className = "primary";
+    head.append(send);
+  } else {
+    const extra = period.worked - period.required;
+    if (extra) head.append(node("span", extra > 0 ? "ahead" : "behind", extra > 0 ? `+${hours(extra)} ч сверх нормы` : `Не хватает ${hours(-extra)} ч`));
+  }
+  const bar = node("i", "period-bar", node("b"));
+  bar.firstChild.style.width = `${period.required ? Math.min(period.worked / period.required, 1) * 100 : 100}%`;
+  return node("section", "period", head, bar, node("div", "period-foot",
+    node("span", "", `${shortDate(period.from)} – ${shortDate(period.to)}`), node("span", "", `${hours(period.worked)} / ${hours(period.required)} ч`)));
+}
+
+async function loadPeriods() {
+  const run = ++periodRun;
+  const list = el("period-list");
+  if (!list.children.length) status("period-message", "Загрузка периодов…");
+  el("period-more").disabled = true;
+  const { data, error } = await request("periods", { date: isoDate(new Date()), count: periodCount });
+  if (run !== periodRun) return;
+  el("period-more").disabled = false;
+  const periods = readPeriods(data);
+  // Названия полей помогут понять, что изменилось в ответе Tempo. Самих данных в сообщении нет.
+  const [first] = listOf(data);
+  const reason = first ? `Не удалось разобрать периоды Tempo. Поля ответа: ${Object.keys(first).join(", ")}; ${Object.keys(first.period ?? {}).join(", ")}.` : "Tempo не вернул периоды табеля.";
+  status("period-message", error ?? (periods.length ? "" : reason), Boolean(error));
+  if (!error) list.replaceChildren(...periods.map(periodCard));
+}
+
+function hidePeriods() {
+  periodRun++;
+  periodCount = 3;
+  el("periods").hidePopover?.();
+  el("period-list").replaceChildren();
+}
+
+function submitPeriod(period, periods) {
+  el("periods").hidePopover();
+  operation("Отправить табель на утверждение", async (run, active, fail) => {
+    operationBody.append(node("p", "", `Период ${shortDate(period.from)} – ${shortDate(period.to)}, записано ${hours(period.worked)} из ${hours(period.required)} ч.`));
+    if (period.worked < period.required) operationBody.append(node("p", "warning", `До нормы не хватает ${hours(period.required - period.worked)} ч.`));
+    const { form, submit } = formWithSave(operationBody, "Отправить на утверждение", async () => {
+      if (!reviewer.value) throw new Error("Выберите, кто утвердит табель.");
+      await run("submit_period", { date: period.from, reviewer: reviewer.value, comment: comment.value.trim() });
+      if (!active()) return;
+      dialog.close();
+      toast(`Табель ${shortDate(period.from)} – ${shortDate(period.to)} отправлен на утверждение`);
+      loadPeriods();
+    }, fail);
+    submit.disabled = true;
+    const reviewer = control(form, "Кто утверждает *", document.createElement("select"));
+    reviewer.required = true;
+    const people = new Map();
+    const offer = (users, chosen) => {
+      for (const user of users) if (user?.key) people.set(user.key, user.displayName ?? user.name ?? user.key);
+      const value = chosen ?? reviewer.value;
+      reviewer.replaceChildren(...[["", "Выберите…"], ...people].map(([key, name]) => {
+        const option = document.createElement("option");
+        option.value = key;
+        option.textContent = name;
+        return option;
+      }));
+      reviewer.value = people.has(value) ? value : "";
+    };
+    const search = document.createElement("input");
+    search.placeholder = "Имя или логин";
+    control(form, "Найти другого человека", search);
+    const find = async () => {
+      if (!search.value.trim()) return;
+      try {
+        const users = await run("find_users", { name: search.value.trim() });
+        if (!active()) return;
+        if (!users?.length) throw new Error("Никого не найдено.");
+        status("operation-error");
+        offer(users, users[0].key);
+      } catch (error) { fail(error); }
+    };
+    // Enter в поле поиска ищет человека, а не отправляет табель.
+    search.onkeydown = event => { if (event.key === "Enter") { event.preventDefault(); find(); } };
+    form.append(button("Найти", find));
+    const comment = control(form, "Комментарий", document.createElement("textarea"));
+    comment.rows = 2;
+    form.append(submit);
+    offer([]);
+    const last = periods.map(item => item.reviewer).find(user => user?.key);
+    let suggested = [];
+    try { suggested = listOf(await run("reviewers")).map(item => item?.user ?? item?.reviewer ?? item); }
+    catch { /* Без подсказок остаются прошлый утверждающий и поиск. */ }
+    if (!active()) return;
+    const found = last ? [last, ...suggested] : suggested;
+    if (!reviewer.value) offer(found, last?.key ?? (suggested.length === 1 ? suggested[0]?.key : ""));
+    submit.disabled = false;
+  });
+}
+
+function approvalLog() {
+  el("periods").hidePopover();
+  operation("Журнал утверждения", async (run, active) => {
+    const to = new Date();
+    const from = new Date(to.getFullYear(), to.getMonth() - 3, to.getDate());
+    const message = node("p", "muted", "Загрузка…");
+    operationBody.append(message);
+    let data;
+    try { data = await run("approval_log", { from: isoDate(from), to: isoDate(to) }); }
+    catch (error) { message.remove(); throw error; }
+    if (!active()) return;
+    const items = data?.period ? [data] : listOf(data);
+    const rows = items.map(({ action, period }) => {
+      const dates = [tempoDate(period?.dateFrom), tempoDate(period?.dateTo)].filter(Boolean).map(shortDate).join(" – ");
+      const who = action?.actor?.displayName ?? action?.actor?.name;
+      const created = typeof action?.created === "string" ? formatDate(action.created) : null;
+      return node("section", "period", node("div", "period-head", node("strong", "", dates), node("span", "badge", approvalActions[action?.name] ?? action?.name ?? "—")),
+        node("div", "period-foot", node("span", "", [who, created].filter(Boolean).join(" · ")), node("span", "", action?.comment ?? "")));
+    });
+    message.textContent = "За последние три месяца записей нет.";
+    if (rows.length) message.replaceWith(...rows);
+  });
+}
+
+el("periods").addEventListener("toggle", event => {
+  el("periods-open").setAttribute("aria-expanded", String(event.newState === "open"));
+});
+el("periods-open").onclick = () => {
+  const place = el("periods-open").getBoundingClientRect();
+  const panel = el("periods");
+  panel.style.top = `${place.bottom + 8}px`;
+  panel.style.right = `${Math.max(12, document.documentElement.clientWidth - place.right)}px`;
+  panel.togglePopover();
+  if (panel.matches(":popover-open")) loadPeriods();
+};
+el("period-more").onclick = () => {
+  periodCount += 4;
+  loadPeriods();
+};
+el("period-log").onclick = approvalLog;
 
 const issueKey = text => /^\s*([a-z][a-z0-9_]*-\d+)(?![\w-])/i.exec(text)?.[1].toUpperCase() ?? null;
 
