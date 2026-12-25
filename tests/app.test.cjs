@@ -204,3 +204,19 @@ test("инструкция по токену открывает страницу
   el("open-token-page").onclick();
   assert.equal(sent.length, before);
 });
+
+test("на главную сами попадают закрытые за 4 недели и открытые по исполнителям", async () => {
+  const { call } = load();
+  const stats = (prefs, module = "jira-dashboard-items/stats") => ({ module, spec: "", title: "x", prefs: { statType: "assignees", ...prefs } });
+  const closed = stats({ projectOrFilterId: "filter-1", name: "Kazakhstan_closed_4_weeks_NEW" });
+  const open = stats({ projectOrFilterId: "filter-2" });
+  const asked = [];
+  const ask = async (action, args) => {
+    asked.push(action + (args?.dashboard ?? args?.filter ?? ""));
+    if (action === "dashboards") return { dashboards: [{ id: "1", name: "KPI" }, { id: "2", name: "Tech_support_Kazakhstan" }] };
+    if (action === "filter") return { name: "ICSKZ PB Common Incident KZ Team" };
+    return { gadgets: [stats({ ...closed.prefs, statType: "priorities" }), closed, stats(closed.prefs, "jira-dashboard-items/piechart"), open] };
+  };
+  assert.deepEqual([...await call("findHomeGadgets", ask)], [closed, open]);
+  assert.deepEqual(asked, ["dashboards", "dashboard2", "filter2"]);
+});

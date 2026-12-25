@@ -232,10 +232,11 @@ el("connect").onsubmit = async event => {
   status("notice", data.warning ?? "", true);
   el("name").textContent = `${data.displayName} · ${serverLabel(data.server)}`;
   el("login").hidden = true;
-  el("account").hidden = el("workspace").hidden = false;
+  el("account").hidden = el("workspace").hidden = el("home").hidden = false;
   el("navigation").hidden = false;
   request("notifications").then(({ data }) => { el("notifications").hidden = !data?.available; });
   loadPage(0);
+  loadHome();
 };
 
 el("logout").onclick = () => {
@@ -309,6 +310,7 @@ async function loadPage(start) {
 el("refresh").onclick = () => {
   loadPage(currentPage?.startAt ?? 0);
   if (selected) loadIssue(selected, false);
+  loadHome();
 };
 el("prev").onclick = () => loadPage(Math.max(0, currentPage.startAt - currentPage.maxResults));
 el("next").onclick = () => loadPage(currentPage.startAt + currentPage.issues.length);

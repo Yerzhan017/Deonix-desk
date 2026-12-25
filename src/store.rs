@@ -25,6 +25,9 @@ struct Settings {
     /// Последний открытый рабочий стол по адресу Jira.
     #[serde(default)]
     dashboards: BTreeMap<String, String>,
+    /// Гаджеты под списком задач по адресу Jira, в том виде, в каком их прислала Jira.
+    #[serde(default)]
+    home: BTreeMap<String, Vec<serde_json::Value>>,
     /// Токены сохранены уже в Deonix Desk, а не перешли из Jira Desk.
     #[serde(default)]
     own_tokens: bool,
@@ -69,6 +72,7 @@ impl Store {
                 notifications: true,
                 boards: BTreeMap::new(),
                 dashboards: BTreeMap::new(),
+                home: BTreeMap::new(),
                 own_tokens: false,
             });
         let mut store = Self { dir, settings };
@@ -108,6 +112,7 @@ impl Store {
         self.settings.servers.retain(|known| known != server);
         self.settings.boards.remove(server);
         self.settings.dashboards.remove(server);
+        self.settings.home.remove(server);
         self.save()
     }
 
@@ -126,6 +131,20 @@ impl Store {
 
     pub fn set_last_dashboard(&mut self, server: &str, id: String) -> Result<(), String> {
         self.settings.dashboards.insert(server.into(), id);
+        self.save()
+    }
+
+    /// None значит, что пользователь ещё ничего не выбирал.
+    pub fn home(&self, server: &str) -> Option<&[serde_json::Value]> {
+        self.settings.home.get(server).map(Vec::as_slice)
+    }
+
+    pub fn set_home(
+        &mut self,
+        server: &str,
+        gadgets: Vec<serde_json::Value>,
+    ) -> Result<(), String> {
+        self.settings.home.insert(server.into(), gadgets);
         self.save()
     }
 
@@ -351,6 +370,12 @@ mod tests {
         assert!(open().favorite_boards("https://b/").is_empty());
         open().set_favorite("https://a/", board(2), false).unwrap();
         assert_eq!(open().favorite_boards("https://a/"), [board(1)]);
+        assert_eq!(open().home("https://a/"), None);
+        let gadget = serde_json::json!({ "module": "stats", "prefs": { "id": "1" } });
+        open().set_home("https://a/", vec![gadget.clone()]).unwrap();
+        assert_eq!(open().home("https://a/"), Some(&[gadget][..]));
+        open().set_home("https://a/", Vec::new()).unwrap();
+        assert_eq!(open().home("https://a/"), Some(&[][..]));
     }
 
     #[cfg(windows)]

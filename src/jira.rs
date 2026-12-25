@@ -144,6 +144,11 @@ enum Action {
     RememberDashboard {
         dashboard: String,
     },
+    /// Гаджеты под списком задач.
+    Home,
+    SetHome {
+        gadgets: Vec<Value>,
+    },
     LinkTypes,
     CreateLink {
         key: String,
@@ -667,6 +672,16 @@ impl Session {
                     .set_last_dashboard(&self.client.base, dashboard)?;
                 return Ok(Value::Null);
             }
+            Action::Home => return Ok(json!(self.store.home(&self.client.base))),
+            Action::SetHome { gadgets } => {
+                if gadgets.len() > MAX_HOME_GADGETS {
+                    return Err(format!(
+                        "На главной помещается не больше {MAX_HOME_GADGETS} гаджетов."
+                    ));
+                }
+                self.store.set_home(&self.client.base, gadgets)?;
+                return Ok(Value::Null);
+            }
             Action::Report(_) => return Err("Сначала подключитесь к Jira.".into()),
             Action::FavoriteBoards => {
                 return Ok(json!(self.store.favorite_boards(&self.client.base)));
@@ -1021,6 +1036,8 @@ impl Session {
         }
     }
 }
+
+const MAX_HOME_GADGETS: usize = 8;
 
 fn token_page(base: &str) -> String {
     format!("{base}secure/ViewProfile.jspa?selectedTab=com.atlassian.pats.pats-plugin:jira-user-personal-access-tokens")

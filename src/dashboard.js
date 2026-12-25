@@ -22,7 +22,12 @@ const defaultColumns = ["issuetype", "issuekey", "summary", "priority", "status"
 let dashboards = null;
 let currentDashboard = null;
 let dashboardRun = 0;
-let fieldNames = {};
+let fieldNames = null;
+let homeRun = 0;
+let homeGadgets = [];
+
+// Эти гаджеты попадают на главную сами, пока пользователь не выбрал другие.
+const homeDefaults = ["kazakhstan closed 4 weeks new", "icskz pb common incident kz team"];
 
 const quoteJql = value => '"' + String(value).replace(/[\\"]/g, char => "\\" + char) + '"';
 
@@ -72,7 +77,7 @@ function statField(type) {
 }
 
 function fieldTitle(field) {
-  return columnTitles[field] ?? fieldNames[field] ?? field;
+  return columnTitles[field] ?? fieldNames?.[field] ?? field;
 }
 
 /** Подпись значения и условие JQL, которое его выбирает. */
@@ -177,13 +182,16 @@ function svg(tag, attributes, ...children) {
 const hint = text => svg("title", {}, text);
 
 function showView(name) {
-  el("workspace").hidden = name !== "tasks";
+  el("workspace").hidden = el("home").hidden = name !== "tasks";
   el("dashboard").hidden = name !== "dashboard";
   document.body.classList.toggle("on-dashboard", name === "dashboard");
 }
 
 const listLink = (label, title, jql) => {
-  const link = button(label, () => setList(title, { jql }));
+  const link = button(label, () => {
+    setList(title, { jql });
+    el("workspace").scrollIntoView({ block: "start" });
+  });
   link.className = "link";
   return link;
 };
@@ -497,18 +505,137 @@ async function drawGadget(gadget, title, body, ask) {
 
 const columnWidths = { A: "1fr", AA: "1fr 1fr", AB: "1fr 2fr", BA: "2fr 1fr", AAA: "1fr 1fr 1fr", ABA: "1fr 2fr 1fr" };
 
-function dashboardAsk(run) {
+/** Запрос, ответ на который отбрасывается, если current() уже не верно. */
+function askWhile(current) {
   return async (action, args) => {
     const { data, error } = await request(action, args);
-    if (run !== dashboardRun) throw Object.assign(new Error("stale"), { stale: true });
+    if (!current()) throw Object.assign(new Error("stale"), { stale: true });
     if (error) throw new Error(error);
     return data;
   };
 }
 
+function gadgetCard(gadget, ask, action) {
+  const title = node("h3", "", gadget.title || "Гаджет");
+  const body = node("div", "gadget-body", node("p", "muted", "Загрузка…"));
+  const card = node("section", "card gadget", node("div", "gadget-head", title, ...(action ? [action] : [])), body);
+  const draw = async () => {
+    try {
+      body.replaceChildren(...await drawGadget(gadget, title, body, ask));
+    } catch (error) {
+      if (!error.stale) body.replaceChildren(node("p", "error", error.message));
+    }
+  };
+  return { card, draw };
+}
+
+const gadgetId = ({ module, spec, prefs }) => JSON.stringify([module, spec, Object.entries(prefs).sort(([a], [b]) => a < b ? -1 : 1)]);
+const onHome = gadget => homeGadgets.some(item => gadgetId(item) === gadgetId(gadget));
+
+async function setHome(gadgets) {
+  const run = ++homeRun;
+  const { error } = await request("set_home", { gadgets });
+  if (run !== homeRun) return null;
+  if (!error) {
+    homeGadgets = gadgets;
+    drawHome(run);
+  }
+  return error;
+}
+
+function pinButton(gadget) {
+  const pin = button("", async () => {
+    pin.disabled = true;
+    const error = await setHome(onHome(gadget)
+      ? homeGadgets.filter(item => gadgetId(item) !== gadgetId(gadget)) : [...homeGadgets, gadget]);
+    pin.disabled = false;
+    if (error) status("dashboard-message", error, true);
+    show();
+  });
+  pin.className = "pin";
+  const show = () => {
+    pin.textContent = onHome(gadget) ? "Убрать с главной" : "На главную";
+  };
+  show();
+  return pin;
+}
+
+async function drawHome(run) {
+  const ask = askWhile(() => run === homeRun);
+  const jobs = [];
+  el("home-grid").replaceChildren(...homeGadgets.map(gadget => {
+    const remove = button("Убрать", async () => {
+      const error = await setHome(homeGadgets.filter(item => item !== gadget));
+      if (error) status("notice", error, true);
+    });
+    remove.className = "pin";
+    const { card, draw } = gadgetCard(gadget, ask, remove);
+    jobs.push(draw);
+    return card;
+  }));
+  document.body.classList.toggle("with-home", homeGadgets.length > 0);
+  status("home-message", homeGadgets.length ? "" : "Здесь может быть статистика с рабочего стола. Откройте «Рабочий стол» и нажмите «На главную» у нужного гаджета.");
+  if (!fieldNames && homeGadgets.some(({ prefs }) => /customfield_/.test(JSON.stringify(prefs)))) {
+    try { await loadFields(ask); } catch { return; }
+  }
+  await Promise.all(jobs.map(draw => draw()));
+}
+
+async function loadFields(ask) {
+  try {
+    fieldNames = Object.fromEntries((await ask("fields")).map(({ id, name }) => [id, name]));
+  } catch (error) {
+    if (error.stale) throw error;
+  }
+}
+
+/** Ищет на рабочих столах гаджеты, которые показываются на главной с самого начала. */
+async function findHomeGadgets(ask) {
+  const found = homeDefaults.map(() => null);
+  const { dashboards: pages } = await ask("dashboards");
+  const near = ({ name }) => /kazakhstan|казахстан/i.test(name) ? 0 : 1;
+  for (const { id } of [...pages].sort((a, b) => near(a) - near(b)).slice(0, 20)) {
+    let page;
+    try { page = await ask("dashboard", { dashboard: Number(id) }); }
+    catch (error) { if (error.stale) throw error; continue; }
+    for (const gadget of page.gadgets) {
+      if (gadgetKind(gadget) !== "stats" || statField(gadget.prefs.statType) !== "assignee") continue;
+      let { name } = gadget.prefs;
+      const source = gadgetSource(gadget.prefs);
+      if (!name && source?.filter) {
+        try { name = (await ask("filter", { filter: Number(source.filter) })).name; }
+        catch (error) { if (error.stale) throw error; }
+      }
+      const index = homeDefaults.indexOf((name ?? "").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim());
+      if (index >= 0) found[index] ??= gadget;
+    }
+    if (found.every(Boolean)) break;
+  }
+  return found;
+}
+
+async function loadHome() {
+  const run = ++homeRun;
+  const ask = askWhile(() => run === homeRun);
+  try {
+    const saved = await ask("home");
+    if (saved) homeGadgets = saved;
+    else if (currentServer === mainServer) {
+      if (!homeGadgets.length) status("home-message", "Загрузка статистики…");
+      const found = await findHomeGadgets(ask);
+      homeGadgets = found.filter(Boolean);
+      // Запоминаем только полный набор, иначе поиск повторится в следующий раз.
+      if (found.every(Boolean)) request("set_home", { gadgets: homeGadgets });
+    }
+    await drawHome(run);
+  } catch (error) {
+    if (!error.stale) status("home-message", error.message, true);
+  }
+}
+
 async function openDashboard(id) {
   const run = ++dashboardRun;
-  const ask = dashboardAsk(run);
+  const ask = askWhile(() => run === dashboardRun);
   currentDashboard = id;
   for (const item of el("dashboard-list").children) item.setAttribute("aria-pressed", String(item.dataset.id === String(id)));
   el("dashboard-title").textContent = dashboards.find(item => item.id === id)?.name ?? "Рабочий стол";
@@ -522,16 +649,9 @@ async function openDashboard(id) {
     el("dashboard-grid").style.setProperty("--columns", widths);
     el("dashboard-grid").replaceChildren(...columns);
     const jobs = page.gadgets.map(gadget => {
-      const title = node("h3", "", gadget.title || "Гаджет");
-      const body = node("div", "gadget-body", node("p", "muted", "Загрузка…"));
-      columns[Math.min(gadget.column, columns.length - 1)].append(node("section", "card gadget", title, body));
-      return async () => {
-        try {
-          body.replaceChildren(...await drawGadget(gadget, title, body, ask));
-        } catch (error) {
-          if (!error.stale) body.replaceChildren(node("p", "error", error.message));
-        }
-      };
+      const { card, draw } = gadgetCard(gadget, ask, gadgetKind(gadget) ? pinButton(gadget) : null);
+      columns[Math.min(gadget.column, columns.length - 1)].append(card);
+      return draw;
     });
     // По нескольку гаджетов сразу, чтобы не перегружать Jira.
     await Promise.all([0, 1, 2].map(async () => { while (jobs.length && run === dashboardRun) await jobs.shift()(); }));
@@ -544,11 +664,10 @@ async function showDashboards() {
   showView("dashboard");
   if (dashboards) return;
   const run = ++dashboardRun;
-  const ask = dashboardAsk(run);
+  const ask = askWhile(() => run === dashboardRun);
   status("dashboard-message", "Загрузка рабочих столов…");
   try {
-    const [list, fields] = await Promise.all([ask("dashboards"), ask("fields").catch(error => { if (error.stale) throw error; return []; })]);
-    fieldNames = Object.fromEntries(fields.map(({ id, name }) => [id, name]));
+    const [list] = await Promise.all([ask("dashboards"), loadFields(ask)]);
     dashboards = list.dashboards;
     if (!dashboards.length) {
       dashboards = null;
@@ -572,6 +691,13 @@ async function showDashboards() {
 
 function resetDashboards() {
   dashboardRun++;
+  homeRun++;
+  homeGadgets = [];
+  fieldNames = null;
+  el("home-grid").replaceChildren();
+  status("home-message");
+  el("home").hidden = true;
+  document.body.classList.remove("with-home");
   dashboards = currentDashboard = null;
   el("dashboard-list").replaceChildren();
   el("dashboard-grid").replaceChildren();
