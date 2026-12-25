@@ -48,7 +48,10 @@ pub fn run() {
                 };
                 let mut session = jira::Session::new(client, store, None);
                 for job in receive {
-                    let _ = job.reply.send(session.handle(job.request));
+                    let answer = job.reply;
+                    session.handle(job.request, move |reply| {
+                        let _ = answer.send(reply);
+                    });
                 }
             });
             app.manage(JiraWorker(send));

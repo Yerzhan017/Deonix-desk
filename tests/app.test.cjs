@@ -6,7 +6,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 
-const source = fs.readFileSync(path.join(__dirname, "../src/app.js"), "utf8");
+const scripts = ["app.js", "dashboard.js"].map(name => fs.readFileSync(path.join(__dirname, "../src", name), "utf8"));
 
 function load() {
   const nodes = new Map();
@@ -20,6 +20,7 @@ function load() {
   const sent = [];
   const window = { ipc: { postMessage: raw => sent.push(JSON.parse(raw)) } };
   const document = {
+    body: node("body"),
     createElement: node, createTextNode: text => text,
     getElementById(id) {
       if (!nodes.has(id)) nodes.set(id, node());
@@ -27,7 +28,7 @@ function load() {
     },
   };
   const context = vm.createContext({ window, document });
-  vm.runInContext(source, context);
+  for (const script of scripts) vm.runInContext(script, context);
   const call = (name, ...args) => {
     context.args = args;
     return vm.runInContext(`${name}(...args)`, context);
@@ -129,4 +130,54 @@ test("шаблон не стирает набранный текст", () => {
   assert.equal(call("withTemplate", "", first), first);
   assert.equal(call("withTemplate", first, second), second);
   assert.equal(call("withTemplate", "Мой текст\n", first), `Мой текст\n\n${first}`);
+});
+
+test("источник гаджета читается из любых настроек Jira", () => {
+  const { call } = load();
+  const source = prefs => ({ ...call("gadgetSource", prefs) });
+  assert.deepEqual(source({ filterId: "12" }), { filter: "12", jql: "filter = 12" });
+  assert.deepEqual(source({ projectOrFilterId: "filter-13", id: "13", type: "filter" }), { filter: "13", jql: "filter = 13" });
+  assert.deepEqual(source({ projectOrFilterId: "", id: "14", type: "filter" }), { filter: "14", jql: "filter = 14" });
+  assert.deepEqual(source({ projectOrFilterId: "project-15" }), { jql: "project = 15" });
+  assert.equal(call("gadgetSource", { projectOrFilterId: "" }), null);
+  assert.equal(call("gadgetSource", { filterId: "1 OR project = X" }), null);
+});
+
+test("вид гаджета определяется по модулю", () => {
+  const { call } = load();
+  const kind = (module, spec = "", prefs = {}) => call("gadgetKind", { module, spec, prefs });
+  assert.equal(kind("jira-dashboard-items/filter-results"), "issues");
+  assert.equal(kind("jira-dashboard-items/stats"), "stats");
+  assert.equal(kind("jira-dashboard-items/two-dimensional-stats"), "matrix");
+  assert.equal(kind("jira-dashboard-items/createdvsresolved"), "trend");
+  assert.equal(kind("", "rest/gadgets/1.0/g/com.atlassian.jira.gadgets:recently-created-chart-gadget/gadgets/recently-created-gadget.xml"), "recent");
+  assert.equal(kind("vendor/chart"), null);
+});
+
+test("подсчёт по полю даёт условия для перехода к задачам", () => {
+  const { call } = load();
+  const issue = fields => ({ fields });
+  const ann = { name: "ann", key: "JIRAUSER1", displayName: "Анна" };
+  const people = call("countBy", [issue({ assignee: ann }), issue({ assignee: null }), issue({ assignee: ann })], "assignee");
+  assert.deepEqual(Array.from(people, ({ label, count, clause }) => [label, count, clause]), [
+    ["Анна", 2, 'assignee = "ann"'], ["Не назначен", 1, "assignee IS EMPTY"],
+  ]);
+  const custom = call("countBy", [issue({ customfield_7: [{ id: "1", value: 'Банк "А"' }, { id: "2", value: "Б" }] })], "customfield_7");
+  assert.equal(custom.find(({ label }) => label !== "Б").clause, 'cf[7] = "Банк \\"А\\""');
+  const groups = call("topGroups", Array.from({ length: 13 }, (_, i) => ({ key: String(i), label: String(i), count: 1 })));
+  assert.equal(groups.length, 11);
+  assert.equal(groups.at(-1).count, 3);
+});
+
+test("даты раскладываются по неделям с понедельника", () => {
+  const { call, run } = load();
+  const now = run("new Date(2026, 11, 24, 12)");
+  const rows = call("buckets", [["2026-12-20T20:00:00.000+0000", "2026-12-22T10:00:00.000+0000"], []], "weekly", 14, now);
+  assert.deepEqual(Array.from(rows, ({ start, counts }) => [start.getDate(), counts[0]]), [[7, 0], [14, 0], [21, 2]]);
+});
+
+test("условие добавляется к запросу без потери скобок", () => {
+  const { call } = load();
+  assert.equal(call("andJql", "a = 1 OR b = 2 ORDER BY key", "c = 3"), "(a = 1 OR b = 2) AND c = 3");
+  assert.equal(call("andJql", 'summary ~ "order by" ORDER BY key'), 'summary ~ "order by"');
 });

@@ -137,6 +137,9 @@ enum Action {
     OpenAttachment {
         attachment: u64,
     },
+    RememberDashboard {
+        dashboard: String,
+    },
     LinkTypes,
     CreateLink {
         key: String,
@@ -144,6 +147,117 @@ enum Action {
         link_type: u64,
         reverse: bool,
     },
+    #[serde(untagged)]
+    Report(Report),
+}
+
+/// Чтение данных для рабочего стола.
+#[derive(Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case")]
+enum Report {
+    Dashboards,
+    Dashboard {
+        dashboard: u64,
+    },
+    Filter {
+        filter: u64,
+    },
+    Fields,
+    Search {
+        jql: String,
+        fields: String,
+        limit: usize,
+    },
+}
+
+impl Report {
+    fn load(
+        self,
+        client: &Client,
+        token: &header::HeaderValue,
+        last: Option<String>,
+    ) -> Result<Value, String> {
+        match self {
+            Self::Dashboards => {
+                let list = |filter: &[(&str, &str)]| {
+                    let query = [&[("maxResults", "100")], filter].concat();
+                    client.get::<Value>("dashboard", token, &query)
+                };
+                let mut found = list(&[("filter", "favourite")])?;
+                if found["dashboards"].as_array().is_none_or(Vec::is_empty) {
+                    found = list(&[])?;
+                }
+                let dashboards: Vec<_> = found["dashboards"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|item| json!({ "id": item["id"], "name": item["name"] }))
+                    .collect();
+                Ok(json!({ "dashboards": dashboards, "last": last }))
+            }
+            Self::Dashboard { dashboard } => client
+                .get_api::<Value>(&format!("dashboards/1.0/{dashboard}"), token, &[])
+                .map(|page| dashboard_page(&page)),
+            Self::Filter { filter } => {
+                let found: Value = client.get(&format!("filter/{filter}"), token, &[])?;
+                Ok(json!({ "name": found["name"], "jql": found["jql"] }))
+            }
+            Self::Fields => client.get("field", token, &[]),
+            Self::Search { jql, fields, limit } => {
+                let mut issues: Vec<Value> = Vec::new();
+                loop {
+                    let start = issues.len().to_string();
+                    let size = (limit - issues.len()).min(500).to_string();
+                    let mut page: Value = client.get(
+                        "search",
+                        token,
+                        &[
+                            ("jql", &jql),
+                            ("fields", &fields),
+                            ("startAt", &start),
+                            ("maxResults", &size),
+                        ],
+                    )?;
+                    let total = page["total"].as_u64().unwrap_or_default() as usize;
+                    let Value::Array(found) = page["issues"].take() else {
+                        return Err("Jira вернула неожиданный ответ.".into());
+                    };
+                    let empty = found.is_empty();
+                    issues.extend(found);
+                    if empty || issues.len() >= total.min(limit) {
+                        return Ok(json!({ "total": total, "issues": issues }));
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Оставляет от ответа Jira то, что нужно для показа: место, вид и настройки гаджетов.
+fn dashboard_page(page: &Value) -> Value {
+    let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
+    let gadgets: Vec<_> = page["gadgets"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|gadget| {
+            let prefs: serde_json::Map<_, _> = gadget["userPrefs"]["fields"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|field| (text(&field["name"]), json!(text(&field["value"]))))
+                .collect();
+            json!({
+                "title": text(&gadget["title"]),
+                "column": gadget["column"].as_u64().unwrap_or_default(),
+                "module": text(&gadget["amdModule"]),
+                "spec": text(&gadget["gadgetSpecUrl"]),
+                "error": text(&gadget["errorMessage"]),
+                "prefs": prefs,
+            })
+        })
+        .collect();
+    json!({ "layout": text(&page["layout"]), "gadgets": gadgets })
 }
 
 #[derive(Serialize)]
@@ -453,18 +567,24 @@ impl Session {
         json!({ "servers": servers, "canRemember": CAN_SAVE_TOKENS })
     }
 
-    pub fn handle(&mut self, request: Request) -> Reply {
-        match self.execute(request.action) {
-            Ok(data) => Reply {
-                id: request.id,
-                data: Some(data),
-                error: None,
-            },
-            Err(error) => Reply {
-                id: request.id,
-                data: None,
-                error: Some(error),
-            },
+    /// Запросы рабочего стола идут в отдельных потоках, чтобы не задерживать остальные.
+    pub fn handle(&mut self, request: Request, reply: impl FnOnce(Reply) + Send + 'static) {
+        let id = request.id;
+        let finish = move |result: Result<Value, String>| {
+            let (data, error) = match result {
+                Ok(data) => (Some(data), None),
+                Err(error) => (None, Some(error)),
+            };
+            reply(Reply { id, data, error });
+        };
+        match (request.action, &self.token) {
+            (Action::Report(report), Some(token)) => {
+                let client = self.client.clone();
+                let token = token.clone();
+                let last = self.store.last_dashboard(&client.base).map(str::to_owned);
+                thread::spawn(move || finish(report.load(&client, &token, last)));
+            }
+            (action, _) => finish(self.execute(action)),
         }
     }
 
@@ -529,6 +649,12 @@ impl Session {
                 })?;
                 return Ok(Value::Null);
             }
+            Action::RememberDashboard { dashboard } => {
+                self.store
+                    .set_last_dashboard(&self.client.base, dashboard)?;
+                return Ok(Value::Null);
+            }
+            Action::Report(_) => return Err("Сначала подключитесь к Jira.".into()),
             Action::FavoriteBoards => {
                 return Ok(json!(self.store.favorite_boards(&self.client.base)));
             }
@@ -1150,6 +1276,42 @@ mod tests {
         assert_eq!(known["servers"][0]["url"], address);
         assert_eq!(known["servers"][0]["tokenSaved"], CAN_SAVE_TOKENS);
         assert!(!known.to_string().contains("fixture"));
+    }
+
+    #[test]
+    fn report_actions_are_parsed() {
+        let request = |text| serde_json::from_str::<Request>(text).unwrap().action;
+        assert!(matches!(
+            request(
+                r#"{"id":1,"action":"search","jql":"filter = 1","fields":"status","limit":10}"#
+            ),
+            Action::Report(Report::Search { limit: 10, .. })
+        ));
+        assert!(matches!(
+            request(r#"{"id":1,"action":"dashboards"}"#),
+            Action::Report(Report::Dashboards)
+        ));
+        assert!(matches!(
+            request(r#"{"id":1,"action":"statuses"}"#),
+            Action::Statuses
+        ));
+        assert!(serde_json::from_str::<Request>(r#"{"id":1,"action":"unknown"}"#).is_err());
+    }
+
+    #[test]
+    fn dashboard_keeps_only_what_is_shown() {
+        let page = json!({ "layout": "BA", "gadgets": [
+            { "id": "1", "errorMessage": "Нет модуля" },
+            { "id": "2", "title": "Pie Chart", "column": 1, "amdModule": "jira-dashboard-items/piechart",
+              "inlineHtml": "<b>", "userPrefs": { "fields": [{ "name": "statType", "value": "statuses" }] } },
+        ]});
+        let page = dashboard_page(&page);
+        assert_eq!(page["layout"], "BA");
+        assert_eq!(page["gadgets"][0]["error"], "Нет модуля");
+        assert_eq!(page["gadgets"][0]["prefs"], json!({}));
+        assert_eq!(page["gadgets"][1]["column"], 1);
+        assert_eq!(page["gadgets"][1]["prefs"]["statType"], "statuses");
+        assert!(!page.to_string().contains("<b>"));
     }
 
     #[test]

@@ -22,6 +22,9 @@ struct Settings {
     /// Избранные доски по адресу Jira.
     #[serde(default)]
     boards: BTreeMap<String, Vec<Board>>,
+    /// Последний открытый рабочий стол по адресу Jira.
+    #[serde(default)]
+    dashboards: BTreeMap<String, String>,
 }
 
 fn enabled() -> bool {
@@ -52,6 +55,7 @@ impl Store {
                 servers: vec![DEFAULT_SERVER.into()],
                 notifications: true,
                 boards: BTreeMap::new(),
+                dashboards: BTreeMap::new(),
             });
         Self { dir, settings }
     }
@@ -71,6 +75,7 @@ impl Store {
         self.set_token(server, None)?;
         self.settings.servers.retain(|known| known != server);
         self.settings.boards.remove(server);
+        self.settings.dashboards.remove(server);
         self.save()
     }
 
@@ -80,6 +85,15 @@ impl Store {
 
     pub fn set_notifications(&mut self, on: bool) -> Result<(), String> {
         self.settings.notifications = on;
+        self.save()
+    }
+
+    pub fn last_dashboard(&self, server: &str) -> Option<&str> {
+        self.settings.dashboards.get(server).map(String::as_str)
+    }
+
+    pub fn set_last_dashboard(&mut self, server: &str, id: String) -> Result<(), String> {
+        self.settings.dashboards.insert(server.into(), id);
         self.save()
     }
 

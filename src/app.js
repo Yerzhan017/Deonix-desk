@@ -241,6 +241,7 @@ el("logout").onclick = () => {
   el("navigation").hidden = true;
   el("operation").close();
   el("workspace").hidden = el("account").hidden = true;
+  resetDashboards();
   el("name").textContent = "";
   el("tasks").replaceChildren();
   el("range").textContent = "";
@@ -345,6 +346,7 @@ function toJiraDateTime(text) {
 }
 
 async function loadIssue(key, focus = true) {
+  showView("tasks");
   const generation = ++issueRequest;
   selected = key;
   el("workspace").classList.add("detail-open");
@@ -394,6 +396,7 @@ async function loadIssue(key, focus = true) {
 el("back-to-list").onclick = () => el("workspace").classList.remove("detail-open");
 
 function setList(title, mode) {
+  showView("tasks");
   listMode = mode;
   currentPage = null;
   el("list-title").textContent = title;
@@ -1315,7 +1318,7 @@ window.commentAdded = key => {
 };
 
 window.openIssue = key => {
-  if (key && !el("workspace").hidden) loadIssue(key);
+  if (key && el("login").hidden) loadIssue(key);
 };
 
 el("api-access").onclick = () => operation("Доступ к API Jira", async (run, active) => {

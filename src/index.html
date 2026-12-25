@@ -93,6 +93,68 @@ label input, label select, label textarea { font-weight: normal }
 .star { font-size: 19px; line-height: 1; padding: 11px 14px; color: var(--muted) }
 .star[aria-pressed=true] { color: #ffd60a }
 .wide { width: 100%; margin-top: 12px }
+.on-dashboard main { max-width: 2000px }
+#dashboard { display: grid; grid-template-columns: 190px minmax(0, 1fr); gap: 20px; align-items: start }
+#dashboard-list { display: grid; gap: 4px }
+#dashboard-list button { background: none; color: var(--muted); border: 0; border-radius: 10px; text-align: left; overflow-wrap: anywhere }
+#dashboard-list button:hover:enabled { background: var(--card) }
+#dashboard-list button[aria-pressed=true] { background: var(--tint); color: var(--text); font-weight: 600 }
+.dashboard-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 14px }
+.dashboard-head h1 { font-size: 23px; margin: 0; overflow-wrap: anywhere }
+#dashboard-grid { display: grid; grid-template-columns: var(--columns, 1fr); gap: 16px; align-items: start }
+.dashboard-column { display: grid; gap: 16px; min-width: 0 }
+.gadget h3 { margin: 0; padding: 12px 16px; font-size: 14px; border-bottom: 1px solid var(--line); overflow-wrap: anywhere }
+.gadget-body { padding: 14px 16px; font-size: 14px }
+.gadget-body > :last-child { margin-bottom: 0 }
+.gadget .error { margin: 0; background: #3a1d1c; border-radius: 10px; padding: 10px 12px }
+.link { background: none; border: 0; border-radius: 4px; padding: 0; text-align: left; overflow-wrap: anywhere }
+.link:hover:enabled { background: none; text-decoration: underline }
+.table-scroll { overflow: auto; max-height: 480px; margin-bottom: 10px }
+table { border-collapse: collapse; width: 100% }
+th { position: sticky; top: 0; background: var(--card); color: var(--muted); font-size: 13px; font-weight: 600; text-align: left; box-shadow: inset 0 -1px var(--line) }
+th, td { padding: 8px 10px 8px 0; vertical-align: top }
+td { border-bottom: 1px solid #2c2c2e }
+.issue-table td:nth-child(2) { white-space: nowrap }
+.issue-table .chip { display: inline-block; font-size: 12px; white-space: nowrap }
+.summary-cell { min-width: 220px }
+.gadget { container-type: inline-size }
+@container (max-width: 460px) { .gadget .plot text { font-size: 17px } }
+.nowrap { white-space: nowrap }
+.stats-table td:nth-child(1) { width: 38% }
+.stats-table td:nth-child(2) { width: 90px }
+.stats-table tr:last-child td { font-weight: 600; border-bottom: 0 }
+.matrix-table td:not(:first-child), .matrix-table th:not(:first-child) { text-align: right }
+.priority { display: inline-flex; gap: 6px; align-items: center }
+.priority svg { flex: none }
+.share { display: flex; align-items: center; gap: 12px }
+.share i, .sla i { flex: 1; height: 6px; border-radius: 4px; background: var(--raised); overflow: hidden }
+.share b, .sla b { display: block; height: 100%; background: #5b7fb5; border-radius: 4px }
+.share span { min-width: 38px; text-align: right }
+.type-mark { display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 4px; color: #fff; font-size: 12px; font-weight: 700 }
+.sla-row { display: flex; align-items: center; gap: 6px; min-width: 130px }
+.sla { flex: 1; font-size: 12px }
+.sla span { display: block; background: #2f5fc4; color: #fff; border-radius: 4px 4px 0 0; padding: 1px 6px; text-align: center }
+.sla.breached span { background: #b5402a }
+.sla i { display: block; border-radius: 0 0 4px 4px; background: #8e8e93 }
+.sla-row > span { width: 14px }
+.donut { display: block; width: 100%; max-width: 320px; margin: 0 auto 14px }
+.slice { stroke: var(--card); stroke-width: 1.5 }
+.slice:hover { opacity: .82 }
+.pie-title { margin: 0 0 8px }
+.legend { list-style: none; margin: 0 0 10px; padding: 0 }
+.legend li { display: flex; align-items: center; gap: 10px; padding: 7px 0; border-top: 1px solid var(--line) }
+.legend .count { margin-left: auto }
+.legend.inline { display: flex; flex-wrap: wrap; gap: 4px 18px }
+.legend.inline li { border: 0; padding: 2px 0 }
+.swatch { flex: none; width: 14px; height: 14px; border-radius: 3px }
+.plot { display: block; width: 100%; overflow: visible; margin-bottom: 8px }
+.plot text { fill: var(--muted); font-size: 12px }
+.grid { stroke: #2c2c2e }
+.axis { stroke: #545458 }
+.line { fill: none; stroke-width: 2.5; stroke-linejoin: round }
+.between { fill: #b3df72; opacity: .12 }
+.hit { fill: transparent }
+.hit:hover { fill: #ffffff12 }
 ::-webkit-scrollbar { width: 12px; height: 12px }
 ::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent }
 ::-webkit-scrollbar-thumb { background: #545458; background-clip: padding-box; border: 3px solid transparent; border-radius: 999px }
@@ -114,6 +176,9 @@ dialog label { margin-top: 12px }
   .detail { position: static; max-height: none }
   .detail-open .task-list { display: none }
   .layout:not(.detail-open) .detail { display: none }
+  #dashboard { grid-template-columns: minmax(0, 1fr) }
+  #dashboard-list { display: flex; flex-wrap: wrap }
+  #dashboard-grid { grid-template-columns: minmax(0, 1fr) }
   #back-to-list { display: inline-block; margin-bottom: 12px }
 }
 </style>
@@ -142,6 +207,7 @@ dialog label { margin-top: 12px }
   </section>
   <nav class="actions" id="navigation" hidden aria-label="Работа с задачами">
     <button id="mine">Мои задачи</button>
+    <button id="dashboards">Рабочий стол</button>
     <button id="new-issue">Создать задачу</button>
     <button id="boards">Доски</button>
     <button id="notifications" hidden>Уведомления</button>
@@ -149,6 +215,14 @@ dialog label { margin-top: 12px }
     <form id="query"><input id="jql" aria-label="Ключ задачи, текст или запрос JQL" placeholder="Ключ задачи, текст или запрос JQL" maxlength="3500" required><button>Найти</button></form>
   </nav>
   <p class="error" id="notice" role="alert" hidden></p>
+  <section id="dashboard" hidden aria-label="Рабочий стол">
+    <nav id="dashboard-list" aria-label="Рабочие столы"></nav>
+    <div class="dashboard-page">
+      <div class="dashboard-head"><h1 id="dashboard-title">Рабочий стол</h1><button id="dashboard-refresh">Обновить</button></div>
+      <p id="dashboard-message" role="status" hidden></p>
+      <div id="dashboard-grid"></div>
+    </div>
+  </section>
   <section class="layout" id="workspace" hidden>
     <section class="card task-list" aria-label="Список задач">
       <div class="toolbar"><h2 id="list-title">Мои задачи</h2><button id="filters">Фильтры</button><button id="sort">Сортировка</button><button id="refresh">Обновить</button></div>
@@ -189,5 +263,6 @@ dialog label { margin-top: 12px }
   <p id="operation-error" class="error" role="alert" hidden></p>
 </dialog>
 <script>/* APP_SCRIPT */</script>
+<script>/* DASHBOARD_SCRIPT */</script>
 </body>
 </html>

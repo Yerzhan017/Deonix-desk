@@ -80,12 +80,10 @@ fn run() -> Result<(), Box<dyn Error>> {
     thread::spawn(move || {
         let mut session = jira::Session::new(client, store::Store::new(data_dir()), notify);
         for request in receive {
-            if proxy
-                .send_event(AppEvent::Reply(session.handle(request)))
-                .is_err()
-            {
-                break;
-            }
+            let proxy = proxy.clone();
+            session.handle(request, move |reply| {
+                let _ = proxy.send_event(AppEvent::Reply(reply));
+            });
         }
     });
 
@@ -106,7 +104,9 @@ fn run() -> Result<(), Box<dyn Error>> {
             .with_taskbar_icon(icon(48))
     };
     let window = builder.build(&events)?;
-    let html = include_str!("index.html").replace("/* APP_SCRIPT */", include_str!("app.js"));
+    let html = include_str!("index.html")
+        .replace("/* APP_SCRIPT */", include_str!("app.js"))
+        .replace("/* DASHBOARD_SCRIPT */", include_str!("dashboard.js"));
     let builder = WebViewBuilder::new()
         .with_incognito(true)
         .with_background_color((0, 0, 0, 255))
