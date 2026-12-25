@@ -1,5 +1,7 @@
 #[path = "../../../src/jira.rs"]
 mod jira;
+#[path = "../../../src/store.rs"]
+mod store;
 
 use std::{sync::mpsc, thread};
 use tauri::{Manager, State};
@@ -34,12 +36,13 @@ async fn jira_request(
 pub fn run() {
     tauri::Builder::default()
         .setup(|app| {
+            let store = store::Store::new(app.path().app_data_dir().ok());
             let (send, receive) = mpsc::channel::<Job>();
             thread::spawn(move || {
                 let Ok(client) = jira::Client::new() else {
                     return;
                 };
-                let mut session = jira::Session::new(client);
+                let mut session = jira::Session::new(client, store);
                 for job in receive {
                     let _ = job.reply.send(session.handle(job.request));
                 }

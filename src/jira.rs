@@ -1,3 +1,4 @@
+use crate::store::{Store, CAN_SAVE_TOKENS};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use reqwest::{blocking, header, Url};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
@@ -9,7 +10,6 @@ use std::{
     time::Duration,
 };
 
-const API: &str = "https://jira.data-integration.ru/rest/";
 const PAGE_SIZE: u64 = 30;
 const FIELDS: &str = "summary,status,priority,updated";
 const MAX_ATTACHMENT: usize = 8 * 1024 * 1024;
@@ -28,8 +28,15 @@ pub struct Request {
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case")]
 enum Action {
+    Servers,
+    ForgetServer {
+        server: String,
+    },
     Connect {
+        server: String,
+        /// Пустой токен означает «взять сохранённый».
         token: String,
+        remember: bool,
     },
     Disconnect,
     List {
@@ -133,7 +140,11 @@ pub struct Reply {
 }
 
 #[derive(Clone)]
-pub struct Client(blocking::Client);
+pub struct Client {
+    http: blocking::Client,
+    /// Адрес Jira с косой чертой на конце.
+    base: String,
+}
 
 impl Client {
     pub fn new() -> Result<Self, reqwest::Error> {
@@ -143,7 +154,21 @@ impl Client {
             .timeout(Duration::from_secs(20))
             .user_agent(concat!("JiraDesk/", env!("CARGO_PKG_VERSION")))
             .build()
-            .map(Self)
+            .map(|http| Self {
+                http,
+                base: String::new(),
+            })
+    }
+
+    fn at(&self, base: &str) -> Self {
+        Self {
+            http: self.http.clone(),
+            base: base.into(),
+        }
+    }
+
+    fn url(&self, path: &str) -> String {
+        format!("{}rest/{path}", self.base)
     }
 
     fn get<T: DeserializeOwned>(
@@ -161,7 +186,7 @@ impl Client {
         token: &header::HeaderValue,
         query: &[(&str, &str)],
     ) -> Result<T, String> {
-        self.send(self.0.get(format!("{API}{path}")).query(query), token)?
+        self.send(self.http.get(self.url(path)).query(query), token)?
             .json()
             .map_err(|_| "Jira вернула неожиданный ответ.".into())
     }
@@ -174,8 +199,8 @@ impl Client {
         body: Value,
     ) -> Result<Value, String> {
         let response = self.send(
-            self.0
-                .request(method, format!("{API}api/2/{path}"))
+            self.http
+                .request(method, self.url(&format!("api/2/{path}")))
                 .json(&body),
             token,
         )?;
@@ -209,9 +234,10 @@ impl Client {
             })?;
         match response.status().as_u16() {
             200..=299 => Ok(response),
-            300..=399 | 401 => {
-                Err("Jira не приняла токен. Проверьте, что PAT действителен.".into())
-            }
+            401 => Err("Jira не приняла токен. Проверьте, что PAT действителен.".into()),
+            300..=399 => Err(
+                "Сервер перенаправил запрос. Проверьте адрес Jira и что токен действителен.".into(),
+            ),
             403 => Err("Jira отказала в доступе. Проверьте права учётной записи.".into()),
             404 => Err("Задача или адрес API недоступны.".into()),
             400 | 409 | 422 => {
@@ -253,10 +279,9 @@ impl Client {
             ));
         }
         let url = Url::parse(&item.content).map_err(|_| "Jira вернула неверный адрес файла.")?;
-        let prefix = format!("/secure/attachment/{}/", item.id);
-        if url.scheme() != "https"
-            || url.host_str() != Some("jira.data-integration.ru")
-            || url.port().is_some()
+        let base = Url::parse(&self.base).map_err(|_| "Неверный адрес Jira.")?;
+        let prefix = format!("{}secure/attachment/{}/", base.path(), item.id);
+        if url.origin() != base.origin()
             || !url.username().is_empty()
             || url.password().is_some()
             || !url.path().starts_with(&prefix)
@@ -264,7 +289,7 @@ impl Client {
             return Err("Адрес файла не соответствует адресу вложения Jira.".into());
         }
         let mut bytes = Vec::new();
-        self.send(self.0.get(url), token)?
+        self.send(self.http.get(url), token)?
             .take(limit as u64 + 1)
             .read_to_end(&mut bytes)
             .map_err(|_| "Не удалось скачать файл.")?;
@@ -282,6 +307,7 @@ struct AttachmentCache {
 }
 
 struct AttachmentJob {
+    client: Client,
     generation: u64,
     token: header::HeaderValue,
     files: Vec<Attachment>,
@@ -293,7 +319,7 @@ struct Prefetch {
 }
 
 impl Prefetch {
-    fn new(client: Client) -> Self {
+    fn new() -> Self {
         let cache = Arc::new(Mutex::new(AttachmentCache::default()));
         let worker_cache = Arc::clone(&cache);
         let (send, receive) = mpsc::channel::<AttachmentJob>();
@@ -309,7 +335,7 @@ impl Prefetch {
                     if item.size > limit as u64 || remaining == 0 {
                         continue;
                     }
-                    if let Ok(bytes) = client.attachment_bytes(&item, &job.token, limit) {
+                    if let Ok(bytes) = job.client.attachment_bytes(&item, &job.token, limit) {
                         let mut cache = worker_cache.lock().unwrap();
                         if cache.generation != job.generation {
                             break;
@@ -330,9 +356,16 @@ impl Prefetch {
         cache.generation
     }
 
-    fn queue(&self, generation: u64, token: &header::HeaderValue, files: &[Attachment]) {
+    fn queue(
+        &self,
+        client: &Client,
+        generation: u64,
+        token: &header::HeaderValue,
+        files: &[Attachment],
+    ) {
         if !files.is_empty() {
             let _ = self.send.send(AttachmentJob {
+                client: client.clone(),
                 generation,
                 token: token.clone(),
                 files: files.to_vec(),
@@ -354,6 +387,7 @@ impl Prefetch {
 
 pub struct Session {
     client: Client,
+    store: Store,
     token: Option<header::HeaderValue>,
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     opened_files: Vec<tempfile::TempDir>,
@@ -361,15 +395,26 @@ pub struct Session {
 }
 
 impl Session {
-    pub fn new(client: Client) -> Self {
-        let prefetch = Prefetch::new(client.clone());
+    pub fn new(client: Client, store: Store) -> Self {
+        let prefetch = Prefetch::new();
         Self {
             client,
+            store,
             token: None,
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
             opened_files: Vec::new(),
             prefetch,
         }
+    }
+
+    fn servers(&self) -> Value {
+        let servers: Vec<_> = self
+            .store
+            .servers()
+            .iter()
+            .map(|url| json!({ "url": url, "tokenSaved": self.store.has_token(url) }))
+            .collect();
+        json!({ "servers": servers, "canRemember": CAN_SAVE_TOKENS })
     }
 
     pub fn handle(&mut self, request: Request) -> Reply {
@@ -389,8 +434,21 @@ impl Session {
 
     fn execute(&mut self, action: Action) -> Result<Value, String> {
         let action = match action {
-            Action::Connect { token } => {
-                let token = token.trim();
+            Action::Servers => return Ok(self.servers()),
+            Action::ForgetServer { server } => {
+                self.store.forget_server(&normalize_server(&server)?)?;
+                return Ok(self.servers());
+            }
+            Action::Connect {
+                server,
+                token,
+                remember,
+            } => {
+                let server = normalize_server(&server)?;
+                let token = match token.trim() {
+                    "" => self.store.token(&server).unwrap_or_default(),
+                    typed => typed.to_owned(),
+                };
                 if token.is_empty()
                     || token.len() > 4096
                     || !token.bytes().all(|b| b.is_ascii_graphic())
@@ -400,9 +458,19 @@ impl Session {
                 let mut header = header::HeaderValue::from_str(&format!("Bearer {token}"))
                     .map_err(|_| "Недопустимые символы в токене.")?;
                 header.set_sensitive(true);
-                let account: Account = self.client.get("myself", &header, &[])?;
+                let client = self.client.at(&server);
+                let account: Account = client.get("myself", &header, &[])?;
+                self.client = client;
                 self.token = Some(header);
-                return Ok(json!(account));
+                let saved = self.store.remember_server(&server).and_then(|()| {
+                    self.store
+                        .set_token(&server, remember.then_some(token.as_str()))
+                });
+                return Ok(json!({
+                    "displayName": account.display_name,
+                    "server": server,
+                    "warning": saved.err(),
+                }));
             }
             Action::Disconnect => {
                 self.token = None;
@@ -446,6 +514,7 @@ impl Session {
                     )],
                 )?;
                 self.prefetch.queue(
+                    &self.client,
                     generation,
                     token,
                     issue.fields.attachment.as_deref().unwrap_or_default(),
@@ -492,7 +561,7 @@ impl Session {
                 &format!("{}/comment", issue_path(&key)?),
                 token,
                 &[
-                    ("maxResults", "30"),
+                    ("maxResults", "20"),
                     ("startAt", &start.to_string()),
                     ("orderBy", "-created"),
                 ],
@@ -671,8 +740,8 @@ impl Session {
                 let form = blocking::multipart::Form::new().part("file", part);
                 let request = self
                     .client
-                    .0
-                    .post(format!("{API}api/2/{path}/attachments"))
+                    .http
+                    .post(self.client.url(&format!("api/2/{path}/attachments")))
                     .timeout(UPLOAD_TIMEOUT)
                     .header("X-Atlassian-Token", "no-check")
                     .multipart(form);
@@ -743,6 +812,56 @@ impl Session {
             _ => unreachable!(),
         }
     }
+}
+
+/// Приводит введённый адрес к виду `https://узел/путь/`.
+/// Можно вставить и ссылку на страницу Jira: всё после корня отбрасывается.
+fn normalize_server(input: &str) -> Result<String, String> {
+    let input = input.trim();
+    let text = if input.contains("://") {
+        input.to_owned()
+    } else {
+        format!("https://{input}")
+    };
+    let wrong = "Введите адрес Jira, например jira.example.com.";
+    let mut url = Url::parse(&text).map_err(|_| wrong)?;
+    let host = url.host_str().ok_or(wrong)?.to_owned();
+    let local = matches!(host.as_str(), "localhost" | "127.0.0.1");
+    if url.scheme() != "https" && !(url.scheme() == "http" && local) {
+        return Err("Адрес должен начинаться с https://, иначе токен уйдёт без шифрования.".into());
+    }
+    if !url.username().is_empty() || url.password().is_some() {
+        return Err("Уберите из адреса имя пользователя и пароль.".into());
+    }
+    if host.ends_with(".atlassian.net") {
+        return Err("Jira Cloud пока не поддерживается, нужен адрес собственного сервера.".into());
+    }
+    let root: Vec<&str> = url
+        .path()
+        .split('/')
+        .filter(|part| !part.is_empty())
+        .take_while(|part| {
+            ![
+                "secure",
+                "browse",
+                "projects",
+                "issues",
+                "rest",
+                "plugins",
+                "servicedesk",
+                "login.jsp",
+            ]
+            .contains(part)
+        })
+        .collect();
+    let path = match root.as_slice() {
+        [] => "/".to_owned(),
+        parts => format!("/{}/", parts.join("/")),
+    };
+    url.set_path(&path);
+    url.set_query(None);
+    url.set_fragment(None);
+    Ok(url.into())
 }
 
 fn viewable_extension(filename: &str) -> Option<String> {
@@ -869,6 +988,92 @@ mod tests {
         ] {
             assert_eq!(viewable_extension(filename), None);
         }
+    }
+
+    #[test]
+    fn server_addresses_are_normalized() {
+        for (input, expected) in [
+            ("jira.example.com", "https://jira.example.com/"),
+            (
+                " https://JIRA.example.com:8443 ",
+                "https://jira.example.com:8443/",
+            ),
+            ("https://example.com/jira", "https://example.com/jira/"),
+            (
+                "https://example.com/jira/browse/DX-1?a=b#c",
+                "https://example.com/jira/",
+            ),
+            (
+                "jira.example.com/secure/Dashboard.jspa",
+                "https://jira.example.com/",
+            ),
+            ("http://127.0.0.1:80", "http://127.0.0.1/"),
+        ] {
+            assert_eq!(normalize_server(input).as_deref(), Ok(expected), "{input}");
+        }
+        for input in [
+            "",
+            "http://jira.example.com",
+            "https://user:pass@example.com",
+            "file:///etc/passwd",
+            "https://team.atlassian.net",
+        ] {
+            assert!(normalize_server(input).is_err(), "{input}");
+        }
+    }
+
+    #[test]
+    fn connection_uses_the_chosen_address() {
+        use std::{io::Write, net::TcpListener};
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = format!("http://{}/jira/", listener.local_addr().unwrap());
+        let server = thread::spawn(move || {
+            [
+                r#"{"displayName":"Test"}"#,
+                r#"{"startAt":0,"maxResults":20,"total":0,"comments":[]}"#,
+            ]
+            .map(|body| {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut request = Vec::new();
+                let mut buffer = [0; 1024];
+                while !request.windows(4).any(|end| end == b"\r\n\r\n") {
+                    let size = stream.read(&mut buffer).unwrap();
+                    request.extend_from_slice(&buffer[..size]);
+                }
+                let length = body.len();
+                write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n{body}"
+                )
+                .unwrap();
+                String::from_utf8(request).unwrap().to_lowercase()
+            })
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let open = || Session::new(Client::new().unwrap(), Store::new(Some(dir.path().into())));
+        let mut session = open();
+        let connected = session
+            .execute(Action::Connect {
+                server: address.clone(),
+                token: "fixture".into(),
+                remember: CAN_SAVE_TOKENS,
+            })
+            .unwrap();
+        assert_eq!(connected["warning"], Value::Null);
+        session
+            .execute(Action::Comments {
+                key: "DX-1".into(),
+                start: 0,
+            })
+            .unwrap();
+        let [profile, comments] = server.join().unwrap();
+        assert!(profile.starts_with("get /jira/rest/api/2/myself "));
+        assert!(profile.contains("authorization: bearer fixture"));
+        assert!(comments.starts_with("get /jira/rest/api/2/issue/dx-1/comment?"));
+        let known = open().servers();
+        assert_eq!(known["servers"][0]["url"], address);
+        assert_eq!(known["servers"][0]["tokenSaved"], CAN_SAVE_TOKENS);
+        assert!(!known.to_string().contains("fixture"));
     }
 
     #[test]

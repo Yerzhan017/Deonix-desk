@@ -13,6 +13,10 @@ const defaultFilters = () => ({ assignee: "mine", statuses: [], projects: [], pr
 let filterSettings = defaultFilters();
 let statusOptions = null;
 let sortMode = "";
+let servers = [];
+const commentDrafts = new Map();
+const mainServer = "https://jira.data-integration.ru/";
+let currentServer = mainServer;
 const defaultJql = "assignee = currentUser() ORDER BY updated DESC, key DESC";
 const sortOptions = [
   ["key", "Ключ задачи — от большего к меньшему", "key DESC"],
@@ -64,25 +68,93 @@ function status(id, message = "", error = false) {
   node.classList.toggle("error", error);
 }
 
+const serverLabel = url => url.replace(/^https:\/\//, "").replace(/\/$/, "");
+
+function showServers(data) {
+  servers = data?.servers ?? [];
+  const options = servers.map(({ url }) => [url, serverLabel(url)]);
+  el("server").replaceChildren(...[...options, ["", "Другой адрес…"]].map(([value, label]) => {
+    const option = document.createElement("option");
+    option.value = value;
+    option.textContent = label;
+    return option;
+  }));
+  el("server").value = servers[0]?.url ?? "";
+  el("remember-row").hidden = el("remember-hint").hidden = !data?.canRemember;
+  chooseServer();
+}
+
+function chooseServer() {
+  const known = servers.find(({ url }) => url === el("server").value);
+  el("new-server").hidden = Boolean(known);
+  el("forget-server").hidden = !known;
+  el("remember").checked = Boolean(known?.tokenSaved);
+  el("token").value = "";
+  el("token").placeholder = known?.tokenSaved ? "Токен сохранён, вводить не нужно" : "";
+}
+
+async function loadServers() {
+  const { data, error } = await request("servers");
+  showServers(data);
+  if (error) status("login-error", error, true);
+}
+
+el("server").onchange = () => {
+  chooseServer();
+  status("login-error");
+  el(el("server").value ? "token" : "new-server").focus();
+};
+
+el("forget-server").onclick = () => {
+  const url = el("server").value;
+  operation("Забыть адрес?", (run, active, fail) => {
+    const text = document.createElement("p");
+    text.textContent = `${serverLabel(url)} исчезнет из списка вместе с сохранённым токеном.`;
+    operationBody.append(text, button("Забыть", async () => {
+      try {
+        const data = await run("forget_server", { server: url });
+        if (!active()) return;
+        dialog.close();
+        showServers(data);
+      } catch (error) { fail(error); }
+    }));
+  });
+};
+
 el("connect").onsubmit = async event => {
   event.preventDefault();
   const button = el("connect-button");
   const input = el("token");
   if (button.disabled) return;
-  button.disabled = input.disabled = true;
+  const known = servers.find(({ url }) => url === el("server").value);
+  const server = known?.url ?? el("new-server").value.trim();
+  if (!server) {
+    status("login-error", "Введите адрес Jira.", true);
+    el("new-server").focus();
+    return;
+  }
+  if (!input.value.trim() && !known?.tokenSaved) {
+    status("login-error", "Введите токен.", true);
+    input.focus();
+    return;
+  }
+  const locked = [button, input, el("server"), el("new-server"), el("forget-server"), el("remember")];
+  for (const node of locked) node.disabled = true;
   button.textContent = "Подключение…";
   status("login-error");
-  const response = request("connect", { token: input.value });
+  const response = request("connect", { server, token: input.value, remember: el("remember").checked });
   input.value = "";
   const { data, error } = await response;
-  button.disabled = input.disabled = false;
+  for (const node of locked) node.disabled = false;
   button.textContent = "Подключиться";
   if (error) {
     status("login-error", error, true);
     input.focus();
     return;
   }
-  el("name").textContent = data.displayName;
+  currentServer = data.server;
+  status("notice", data.warning ?? "", true);
+  el("name").textContent = `${data.displayName} · ${serverLabel(data.server)}`;
   el("login").hidden = true;
   el("account").hidden = el("workspace").hidden = false;
   el("navigation").hidden = false;
@@ -113,7 +185,11 @@ el("logout").onclick = () => {
   el("card-file-list").replaceChildren();
   for (const id of ["issue-key", "summary", "description"]) el(id).textContent = "";
   status("detail-message", "Выберите задачу из списка.");
+  resetComments();
+  commentDrafts.clear();
+  status("notice");
   request("disconnect");
+  loadServers();
   el("login").hidden = false;
   el("token").focus();
 };
@@ -244,7 +320,9 @@ async function loadIssue(key, focus = true) {
   status("detail-message");
   el("issue").hidden = false;
   renderCardFiles(data);
+  resetComments();
   renderActions(data);
+  loadComments(data.key);
   el("detail").scrollTop = 0;
   if (focus) el("summary").focus();
 }
@@ -344,7 +422,8 @@ el("filters").onclick = () => operation("Фильтры списка задач"
       control(projectList, `${name} (${key})`, checkbox);
     }
   }
-  showProjects(projectOptions);
+  const knownProjects = currentServer === mainServer ? projectOptions : [];
+  showProjects(knownProjects);
   projectField.append(button("Все проекты", () => {
     checkedProjects.clear();
     for (const item of projectList.querySelectorAll("input")) item.checked = false;
@@ -362,7 +441,7 @@ el("filters").onclick = () => operation("Фильтры списка задач"
   }));
   run("projects").then(projects => {
     if (!active() || !Array.isArray(projects)) return;
-    const merged = new Map(projectOptions);
+    const merged = new Map(knownProjects);
     for (const { key, name } of projects) {
       if (key && name) merged.set(key, name);
     }
@@ -615,7 +694,6 @@ async function renderActions(issue) {
   const target = el("issue-actions");
   target.replaceChildren(
     button("Права в Jira", () => permissionPanel(key)),
-    button("Комментарии", () => comments(key, false)),
     button("Вложения", () => attachments(issue, false)),
     button("Связи задач", () => issueLinks(issue, false)),
   );
@@ -625,9 +703,9 @@ async function renderActions(issue) {
   status("action-message", error || "", Boolean(error));
   if (!data) return;
   const can = id => data.permissions?.[id]?.havePermission === true;
-  target.children[1].onclick = () => comments(key, can("ADD_COMMENTS"));
-  target.children[2].onclick = () => attachments(issue, can("CREATE_ATTACHMENTS"));
-  target.children[3].onclick = () => issueLinks(issue, can("LINK_ISSUES"));
+  if (can("ADD_COMMENTS")) commentForm(key);
+  target.children[1].onclick = () => attachments(issue, can("CREATE_ATTACHMENTS"));
+  target.children[2].onclick = () => issueLinks(issue, can("LINK_ISSUES"));
   if (can("EDIT_ISSUES")) target.append(button("Редактировать", () => editIssue(issue)));
   if (can("TRANSITION_ISSUES")) target.append(button("Сменить статус", () => transitionIssue(key)));
   if (can("ASSIGN_ISSUES")) target.append(button("Назначить", () => assignment(key)));
@@ -827,45 +905,78 @@ function transitionIssue(key) {
   });
 }
 
-function comments(key, canAdd) {
-  operation(`Комментарии к ${key}`, async (run, active, fail) => {
-    const listing = document.createElement("div");
-    operationBody.append(listing);
-    async function load(start) {
-      listing.textContent = "Загрузка…";
-      const data = await run("comments", { key, start });
-      if (!active()) return;
-      listing.replaceChildren();
-      for (const item of data.comments ?? []) {
-        const entry = document.createElement("article");
-        const author = document.createElement("strong");
-        author.textContent = item.author?.displayName ?? "Пользователь Jira";
-        const when = document.createElement("small");
-        when.className = "muted";
-        when.textContent = item.created ? ` · ${formatDate(item.created)}` : "";
-        if (item.updated && item.updated !== item.created) when.textContent += ` · изменён ${formatDate(item.updated)}`;
-        entry.append(author, when, document.createTextNode(`\n${item.body ?? ""}`));
-        listing.append(entry);
-      }
-      if (!data.comments?.length) listing.textContent = "Комментариев нет.";
-      const end = data.startAt + (data.comments?.length ?? 0);
-      if (start > 0) listing.append(button("Назад", () => load(Math.max(0, start - data.maxResults)).catch(fail)));
-      if (end > start && end < data.total) listing.append(button("Далее", () => load(end).catch(fail)));
-    }
-    if (canAdd) {
-      const { form, submit } = formWithSave(operationBody, "Добавить комментарий", async () => {
-        if (!body.value.trim()) throw new Error("Введите комментарий.");
-        await run("add_comment", { key, body: body.value });
-        if (!active()) return;
-        body.value = "";
-        await load(0);
-      }, fail);
-      const body = control(form, "Новый комментарий", document.createElement("textarea"));
-      body.required = true;
-      form.append(submit);
-    }
-    await load(0);
+async function loadComments(key, start = 0) {
+  const generation = issueRequest;
+  const more = el("more-comments");
+  more.disabled = true;
+  status("comment-message", "Загрузка комментариев…");
+  const { data, error } = await request("comments", { key, start });
+  if (generation !== issueRequest) return;
+  more.disabled = false;
+  if (error) {
+    more.hidden = false;
+    more.textContent = "Повторить";
+    more.onclick = () => loadComments(key, start);
+    status("comment-message", error, true);
+    return;
+  }
+  const items = data.comments ?? [];
+  const entries = items.map(item => {
+    const entry = document.createElement("article");
+    const author = document.createElement("strong");
+    author.textContent = item.author?.displayName ?? "Пользователь Jira";
+    const when = document.createElement("small");
+    when.className = "muted";
+    when.textContent = item.created ? ` · ${formatDate(item.created)}` : "";
+    if (item.updated && item.updated !== item.created) when.textContent += ` · изменён ${formatDate(item.updated)}`;
+    entry.append(author, when, document.createTextNode(`\n${item.body ?? ""}`));
+    return entry;
   });
+  if (start === 0) el("comment-list").replaceChildren(...entries);
+  else el("comment-list").append(...entries);
+  const end = start + items.length;
+  el("comments-title").textContent = data.total ? `Комментарии (${data.total})` : "Комментарии";
+  status("comment-message", end ? "" : "Комментариев нет.");
+  more.hidden = !items.length || end >= data.total;
+  more.textContent = "Показать ещё";
+  more.onclick = () => loadComments(key, end);
+}
+
+function resetComments() {
+  el("comments-title").textContent = "Комментарии";
+  el("comment-form").replaceChildren();
+  el("comment-list").replaceChildren();
+  el("more-comments").hidden = true;
+  status("comment-message");
+}
+
+function commentForm(key) {
+  const generation = issueRequest;
+  const form = document.createElement("form");
+  const body = control(form, "Новый комментарий", document.createElement("textarea"));
+  body.required = true;
+  body.value = commentDrafts.get(key) ?? "";
+  body.oninput = () => commentDrafts.set(key, body.value);
+  const submit = document.createElement("button");
+  submit.className = "primary";
+  submit.textContent = "Добавить комментарий";
+  form.append(submit);
+  form.onsubmit = async event => {
+    event.preventDefault();
+    if (submit.disabled || !body.value.trim()) return;
+    submit.disabled = body.disabled = true;
+    const { error } = await request("add_comment", { key, body: body.value });
+    submit.disabled = body.disabled = false;
+    if (!error) commentDrafts.delete(key);
+    if (generation !== issueRequest) return;
+    if (error) {
+      status("comment-message", error, true);
+      return;
+    }
+    body.value = "";
+    loadComments(key);
+  };
+  el("comment-form").replaceChildren(form);
 }
 
 function assignment(key) {
@@ -995,3 +1106,5 @@ el("api-access").onclick = () => operation("Доступ к API Jira", async (ru
     operationBody.append(row);
   }
 });
+
+loadServers();

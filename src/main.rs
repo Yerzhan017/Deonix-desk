@@ -1,8 +1,9 @@
 #![cfg_attr(all(target_os = "windows", not(test)), windows_subsystem = "windows")]
 
 mod jira;
+mod store;
 
-use std::{error::Error, sync::mpsc, thread};
+use std::{error::Error, path::PathBuf, sync::mpsc, thread};
 use tao::{
     dpi::LogicalSize,
     event::{Event, WindowEvent},
@@ -18,13 +19,30 @@ fn main() {
     }
 }
 
+fn data_dir() -> Option<PathBuf> {
+    let from = |name| {
+        std::env::var_os(name)
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute())
+    };
+    if cfg!(target_os = "windows") {
+        Some(from("APPDATA")?.join("JiraDesk"))
+    } else if cfg!(target_os = "macos") {
+        Some(from("HOME")?.join("Library/Application Support/JiraDesk"))
+    } else {
+        from("XDG_CONFIG_HOME")
+            .or_else(|| Some(from("HOME")?.join(".config")))
+            .map(|path| path.join("jira-desk"))
+    }
+}
+
 fn run() -> Result<(), Box<dyn Error>> {
     let events = EventLoopBuilder::<jira::Reply>::with_user_event().build();
     let proxy = events.create_proxy();
     let (send, receive) = mpsc::channel::<jira::Request>();
     let client = jira::Client::new()?;
     thread::spawn(move || {
-        let mut session = jira::Session::new(client);
+        let mut session = jira::Session::new(client, store::Store::new(data_dir()));
         for request in receive {
             if proxy.send_event(session.handle(request)).is_err() {
                 break;

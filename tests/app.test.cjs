@@ -86,3 +86,30 @@ test("дата и время переводятся между Jira и поле�
   assert.equal(call("toJiraDateTime", "2026-12-01T15:00"), "2026-12-01T10:00:00.000+0000");
   assert.equal(call("toLocalInput", null), "");
 });
+
+test("первый адрес в списке выбран, сохранённый токен не передаётся в интерфейс", () => {
+  const { call, el, sent } = load();
+  assert.equal(sent[0].action, "servers");
+  call("showServers", {
+    canRemember: true,
+    servers: [{ url: "https://a.example/jira/", tokenSaved: true }, { url: "https://b.example/", tokenSaved: false }],
+  });
+  assert.equal(el("server").value, "https://a.example/jira/");
+  assert.equal(el("server").children[0].textContent, "a.example/jira");
+  assert.equal(el("remember").checked, true);
+  assert.equal(el("token").value, "");
+  el("connect").onsubmit({ preventDefault() {} });
+  assert.deepEqual({ ...sent.at(-1), id: 0 }, {
+    id: 0, action: "connect", server: "https://a.example/jira/", token: "", remember: true,
+  });
+});
+
+test("без токена и без адреса запрос не уходит", () => {
+  const { call, el, sent } = load();
+  call("showServers", { canRemember: true, servers: [{ url: "https://b.example/", tokenSaved: false }] });
+  const before = sent.length;
+  el("connect").onsubmit({ preventDefault() {} });
+  el("server").value = "";
+  el("connect").onsubmit({ preventDefault() {} });
+  assert.equal(sent.length, before);
+});

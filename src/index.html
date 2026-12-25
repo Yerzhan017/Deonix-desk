@@ -21,7 +21,7 @@ button, input { font: inherit }
 button { cursor: pointer; border: 1px solid transparent; background: var(--tint); color: var(--blue); border-radius: 999px; padding: 8px 15px }
 button:hover:enabled { background: var(--tint-hover) }
 button[aria-pressed=true] { border-color: var(--blue) }
-button:focus-visible, input:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px }
+button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px }
 button:disabled { opacity: .55; cursor: default }
 .primary { background: var(--fill); color: #fff }
 .primary:hover:enabled { background: #0a84ff }
@@ -34,6 +34,11 @@ p, label { line-height: 1.55 }
 .hint, .muted { color: var(--muted) }
 label { display: block; font-weight: 600; margin-top: 22px }
 input { display: block; width: 100%; color: var(--text); background: var(--raised); border: 1px solid transparent; border-radius: 10px; padding: 10px 11px; margin: 7px 0 13px }
+.check { display: flex; align-items: center; gap: 9px; margin: 14px 0 6px }
+.check input { width: auto; margin: 0 }
+#card-files, #card-comments { margin-top: 24px }
+#comment-form form { margin-bottom: 18px }
+#more-comments { margin-top: 10px }
 .layout { display: grid; grid-template-columns: minmax(250px, 2fr) minmax(320px, 3fr); gap: 18px; align-items: start }
 .toolbar, .pager { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 14px }
 .toolbar { flex-wrap: wrap }
@@ -68,9 +73,9 @@ dd { margin: 0 }
 ::placeholder { color: #8e8e93; opacity: 1 }
 dialog { width: min(640px, calc(100% - 30px)); max-height: 85vh; color: inherit; background: var(--card); border: 1px solid var(--line); border-radius: 22px; padding: 22px; overflow: auto }
 dialog::backdrop { background: #000000b3 }
-dialog textarea, dialog select { display: block; width: 100%; margin: 6px 0 12px; padding: 8px; font: inherit; color: var(--text); background: var(--raised); border: 1px solid transparent; border-radius: 10px }
+textarea, select { display: block; width: 100%; margin: 6px 0 12px; padding: 8px; font: inherit; color: var(--text); background: var(--raised); border: 1px solid transparent; border-radius: 10px }
 dialog label { margin-top: 12px }
-dialog article { border-top: 1px solid var(--line); padding: 10px 0; white-space: pre-wrap; overflow-wrap: anywhere }
+#comment-list article { border-top: 1px solid var(--line); padding: 10px 0; white-space: pre-wrap; overflow-wrap: anywhere }
 .file-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 9px 0 }
 .file-name { flex: 1 1 150px; overflow-wrap: anywhere }
 #operation-body img { max-width: 100%; max-height: 65vh; object-fit: contain }
@@ -96,11 +101,16 @@ dialog article { border-top: 1px solid var(--line); padding: 10px 0; white-space
 <main>
   <section class="login card" id="login">
     <h1>Подключение к Jira</h1>
-    <p class="hint">jira.data-integration.ru</p>
     <form id="connect" autocomplete="off">
+      <label for="server">Адрес Jira</label>
+      <select id="server"></select>
+      <input id="new-server" aria-label="Новый адрес Jira" placeholder="jira.example.com" maxlength="500" spellcheck="false" autocomplete="off" hidden>
+      <button type="button" id="forget-server">Забыть адрес</button>
       <label for="token">Персональный токен Jira</label>
-      <input id="token" type="password" required maxlength="4096" spellcheck="false" autocomplete="off">
-      <p class="hint">Создайте токен в профиле Jira, в разделе Personal access tokens. Токен хранится в памяти до отключения или выхода из приложения.</p>
+      <input id="token" type="password" maxlength="4096" spellcheck="false" autocomplete="off">
+      <p class="hint">Создайте токен в профиле Jira, в разделе Personal access tokens.</p>
+      <label class="check" id="remember-row" hidden><input id="remember" type="checkbox"> Запомнить токен</label>
+      <p class="hint" id="remember-hint" hidden>Токен сохранится в файле, зашифрованном средствами Windows. Прочитать его можно только под вашей учётной записью на этом компьютере.</p>
       <button class="primary" id="connect-button">Подключиться</button>
       <p class="error" id="login-error" role="alert" hidden></p>
     </form>
@@ -112,6 +122,7 @@ dialog article { border-top: 1px solid var(--line); padding: 10px 0; white-space
     <button id="api-access">Проверить API</button>
     <form id="query"><input id="jql" aria-label="Ключ задачи, текст или запрос JQL" placeholder="Ключ задачи, текст или запрос JQL" maxlength="3500" required><button>Найти</button></form>
   </nav>
+  <p class="error" id="notice" role="alert" hidden></p>
   <section class="layout" id="workspace" hidden>
     <section class="card task-list" aria-label="Список задач">
       <div class="toolbar"><h2 id="list-title">Мои задачи</h2><button id="filters">Фильтры</button><button id="sort">Сортировка</button><button id="refresh">Обновить</button></div>
@@ -134,6 +145,13 @@ dialog article { border-top: 1px solid var(--line); padding: 10px 0; white-space
           <h3>Вложения</h3>
           <div id="card-file-list"></div>
           <p id="file-message" role="status" hidden></p>
+        </section>
+        <section id="card-comments" aria-label="Комментарии">
+          <h3 id="comments-title">Комментарии</h3>
+          <div id="comment-form"></div>
+          <div id="comment-list"></div>
+          <p id="comment-message" role="status" hidden></p>
+          <button id="more-comments" hidden>Показать ещё</button>
         </section>
       </article>
     </section>
