@@ -35,6 +35,10 @@ enum Action {
     ForgetServer {
         server: String,
     },
+    /// Открывает в браузере страницу Jira, где создают токен.
+    OpenTokenPage {
+        server: String,
+    },
     Connect {
         server: String,
         /// Пустой токен означает «взять сохранённый».
@@ -595,6 +599,15 @@ impl Session {
                 self.store.forget_server(&normalize_server(&server)?)?;
                 return Ok(self.servers());
             }
+            Action::OpenTokenPage { server } => {
+                let page = token_page(&normalize_server(&server)?);
+                #[cfg(any(target_os = "android", target_os = "ios"))]
+                return Err(format!("Откройте в браузере {page}"));
+                #[cfg(not(any(target_os = "android", target_os = "ios")))]
+                return open::that_detached(&page)
+                    .map(|()| Value::Null)
+                    .map_err(|_| format!("Не удалось открыть браузер. Адрес страницы: {page}"));
+            }
             Action::Connect {
                 server,
                 token,
@@ -1009,6 +1022,10 @@ impl Session {
     }
 }
 
+fn token_page(base: &str) -> String {
+    format!("{base}secure/ViewProfile.jspa?selectedTab=com.atlassian.pats.pats-plugin:jira-user-personal-access-tokens")
+}
+
 /// Приводит введённый адрес к виду `https://узел/путь/`.
 /// Можно вставить и ссылку на страницу Jira: всё после корня отбрасывается.
 fn normalize_server(input: &str) -> Result<String, String> {
@@ -1184,6 +1201,12 @@ mod tests {
         ] {
             assert_eq!(viewable_extension(filename), None);
         }
+    }
+
+    #[test]
+    fn token_page_keeps_the_path_of_jira() {
+        let page = token_page(&normalize_server("example.com/jira/secure/Dashboard.jspa").unwrap());
+        assert!(page.starts_with("https://example.com/jira/secure/ViewProfile.jspa?selectedTab="));
     }
 
     #[test]

@@ -154,6 +154,7 @@ function chooseServer() {
   el("remember").checked = Boolean(known?.tokenSaved);
   el("token").value = "";
   el("token").placeholder = known?.tokenSaved ? "Токен сохранён, вводить не нужно" : "";
+  el("token-help").open = !known?.tokenSaved;
 }
 
 async function loadServers() {
@@ -166,6 +167,17 @@ el("server").onchange = () => {
   chooseServer();
   status("login-error");
   el(el("server").value ? "token" : "new-server").focus();
+};
+
+el("open-token-page").onclick = async () => {
+  const server = el("server").value || el("new-server").value.trim();
+  if (!server) {
+    status("login-error", "Сначала введите адрес Jira.", true);
+    el("new-server").focus();
+    return;
+  }
+  const { error } = await request("open_token_page", { server });
+  status("login-error", error, true);
 };
 
 el("forget-server").onclick = () => {

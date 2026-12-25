@@ -1,5 +1,5 @@
 #!/bin/sh
-# Собирает dist/DeonixDesk-<версия>-x64.msi в Linux. Нужны mingw-w64, wixl
+# Собирает dist/DeonixDesk-<версия>-x64.msi в Linux. Нужны mingw-w64, wixl, msitools
 # и цель x86_64-pc-windows-gnu.
 #
 # Для подписи задайте SIGN: команду, которая подписывает файл из первого
@@ -20,6 +20,8 @@ sign dist/files/DeonixDesk.exe
 
 msi=DeonixDesk-$version-x64.msi
 wixl -a x64 -D Version="$version" -D Files=dist/files -o "dist/$msi" windows/installer.wxs
+# wixl не умеет RemoveFile. 3 означает «и при установке, и при удалении».
+msibuild "dist/$msi" -q "INSERT INTO \`RemoveFile\` (\`FileKey\`, \`Component_\`, \`FileName\`, \`DirProperty\`, \`InstallMode\`) VALUES ('Tokens', 'Program', 'tokens.dat', 'TOKENSDIR', 3)"
 sign "dist/$msi"
 (cd dist && sha256sum "$msi" > "$msi.sha256")
 echo "dist/$msi"

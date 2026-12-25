@@ -25,6 +25,9 @@ struct Settings {
     /// Последний открытый рабочий стол по адресу Jira.
     #[serde(default)]
     dashboards: BTreeMap<String, String>,
+    /// Токены сохранены уже в Deonix Desk, а не перешли из Jira Desk.
+    #[serde(default)]
+    own_tokens: bool,
 }
 
 fn enabled() -> bool {
@@ -39,7 +42,8 @@ pub struct Board {
     pub kind: String,
 }
 
-/// Переносит папку, оставшуюся от прежнего названия программы, вместе с токенами.
+/// Переносит папку, оставшуюся от прежнего названия программы.
+/// Токены из неё удалит `Store::new`.
 /// Если перенести не вышло, программа продолжает работать со старой папкой.
 pub fn adopt(old: PathBuf, new: PathBuf) -> PathBuf {
     if !new.exists() && old.is_dir() && fs::rename(&old, &new).is_err() {
@@ -65,8 +69,27 @@ impl Store {
                 notifications: true,
                 boards: BTreeMap::new(),
                 dashboards: BTreeMap::new(),
+                own_tokens: false,
             });
-        Self { dir, settings }
+        let mut store = Self { dir, settings };
+        store.drop_inherited_tokens();
+        store
+    }
+
+    /// Один раз удаляет токены, которые остались от Jira Desk.
+    fn drop_inherited_tokens(&mut self) {
+        let Some(dir) = self.dir.as_ref().filter(|_| !self.settings.own_tokens) else {
+            return;
+        };
+        let gone = match fs::remove_file(dir.join("tokens.dat")) {
+            Ok(()) => true,
+            Err(error) => error.kind() == io::ErrorKind::NotFound,
+        };
+        if gone {
+            self.settings.own_tokens = true;
+            // Если записать не вышло, проверка повторится при следующем запуске.
+            let _ = self.save();
+        }
     }
 
     pub fn servers(&self) -> &[String] {
@@ -275,7 +298,7 @@ mod tests {
     }
 
     #[test]
-    fn renamed_program_keeps_settings() {
+    fn renamed_program_keeps_settings_but_not_tokens() {
         let dir = tempfile::tempdir().unwrap();
         let (old, new) = (dir.path().join("JiraDesk"), dir.path().join("DeonixDesk"));
         assert_eq!(adopt(old.clone(), new.clone()), new);
@@ -286,7 +309,17 @@ mod tests {
         fs::write(old.join("tokens.dat"), b"sealed").unwrap();
         assert_eq!(adopt(old.clone(), new.clone()), new);
         assert!(!old.exists());
+        // Настройки Jira Desk не знают об этой отметке.
+        let file = new.join("settings.json");
+        let mut settings: serde_json::Value =
+            serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+        settings.as_object_mut().unwrap().remove("own_tokens");
+        fs::write(&file, settings.to_string()).unwrap();
         assert_eq!(Store::new(Some(new.clone())).servers()[0], "https://a/");
+        assert!(!new.join("tokens.dat").exists());
+        // Токен, сохранённый уже в Deonix Desk, остаётся.
+        fs::write(new.join("tokens.dat"), b"sealed").unwrap();
+        Store::new(Some(new.clone()));
         assert_eq!(fs::read(new.join("tokens.dat")).unwrap(), b"sealed");
         // Новая папка важнее, даже если старая появится снова.
         fs::create_dir(&old).unwrap();
@@ -349,6 +382,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::new(Some(dir.path().into()));
         assert!(store.set_token("https://a/", Some("secret")).is_err());
-        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
+        assert!(!dir.path().join("tokens.dat").exists());
+        assert!(!dir.path().join("tokens.tmp").exists());
     }
 }

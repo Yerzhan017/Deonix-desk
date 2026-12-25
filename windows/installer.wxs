@@ -7,6 +7,14 @@
     <Package InstallerVersion="500" Compressed="yes" InstallScope="perUser"
              Description="Deonix Desk" Manufacturer="DeoniX" SummaryCodepage="1251"/>
     <MajorUpgrade DowngradeErrorMessage="Уже установлена более новая версия Deonix Desk."/>
+    <!-- Папка с токенами. Удаляется только при новой установке и при удалении программы,
+         при обновлении остаётся. Само удаление файла добавляет build.sh. -->
+    <CustomAction Id="KeepTokens" Property="TOKENSDIR" Value="[TempFolder]DeonixDesk-none"/>
+    <CustomAction Id="DropTokens" Property="TOKENSDIR" Value="[AppDataFolder]DeonixDesk"/>
+    <InstallExecuteSequence>
+      <Custom Action="KeepTokens" After="LaunchConditions">1</Custom>
+      <Custom Action="DropTokens" After="KeepTokens">(NOT Installed AND NOT WIX_UPGRADE_DETECTED) OR (REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE)</Custom>
+    </InstallExecuteSequence>
     <Media Id="1" Cabinet="app.cab" EmbedCab="yes"/>
     <Icon Id="app.ico" SourceFile="assets/icon.ico"/>
     <Property Id="ARPPRODUCTICON" Value="app.ico"/>

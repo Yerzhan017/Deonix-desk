@@ -181,3 +181,20 @@ test("условие добавляется к запросу без потер�
   assert.equal(call("andJql", "a = 1 OR b = 2 ORDER BY key", "c = 3"), "(a = 1 OR b = 2) AND c = 3");
   assert.equal(call("andJql", 'summary ~ "order by" ORDER BY key'), 'summary ~ "order by"');
 });
+
+test("инструкция по токену открывает страницу выбранной Jira", async () => {
+  const { call, el, sent } = load();
+  call("showServers", { canRemember: true, servers: [
+    { url: "https://a.example/", tokenSaved: true }, { url: "https://b.example/", tokenSaved: false },
+  ] });
+  assert.equal(el("token-help").open, false);
+  el("server").value = "https://b.example/";
+  el("server").onchange();
+  assert.equal(el("token-help").open, true);
+  el("open-token-page").onclick();
+  assert.deepEqual({ ...sent.at(-1), id: 0 }, { id: 0, action: "open_token_page", server: "https://b.example/" });
+  el("server").value = el("new-server").value = "";
+  const before = sent.length;
+  el("open-token-page").onclick();
+  assert.equal(sent.length, before);
+});

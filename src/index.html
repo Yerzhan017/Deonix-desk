@@ -26,7 +26,7 @@ button:disabled { opacity: .55; cursor: default }
 .primary { background: var(--fill); color: #fff }
 .primary:hover:enabled { background: #0a84ff }
 .card { background: var(--card); border: 0; border-radius: 22px; overflow: hidden; min-width: 0 }
-.login { margin: 11vh auto 0; max-width: 440px; padding: 28px }
+.login { margin: 5vh auto 0; max-width: 440px; padding: 28px }
 h1, h2, h3, p { margin-top: 0 }
 h1 { font-size: 27px; margin-bottom: 8px }
 h2 { font-size: 22px; overflow-wrap: anywhere }
@@ -34,6 +34,13 @@ p, label { line-height: 1.55 }
 .hint, .muted { color: var(--muted) }
 label { display: block; font-weight: 600; margin-top: 22px }
 input { display: block; width: 100%; color: var(--text); background: var(--raised); border: 1px solid transparent; border-radius: 10px; padding: 10px 11px; margin: 7px 0 13px }
+details { margin-top: 20px }
+summary { cursor: pointer; color: var(--blue); width: max-content; max-width: 100%; border-radius: 6px }
+summary:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px }
+details ol { margin: 12px 0; padding-left: 22px; line-height: 1.55 }
+details li { margin-bottom: 9px }
+details li button { display: block; margin-top: 7px }
+.mobile-client #open-token-page { display: none }
 .check { display: flex; align-items: center; gap: 9px; margin: 14px 0 6px }
 .check input { width: auto; margin: 0 }
 #card-files, #card-comments { margin-top: 24px }
@@ -198,11 +205,21 @@ dialog label { margin-top: 12px }
       <button type="button" id="forget-server">Забыть адрес</button>
       <label for="token">Персональный токен Jira</label>
       <input id="token" type="password" maxlength="4096" spellcheck="false" autocomplete="off">
-      <p class="hint">Создайте токен в профиле Jira, в разделе Personal access tokens.</p>
       <label class="check" id="remember-row" hidden><input id="remember" type="checkbox"> Запомнить токен</label>
       <p class="hint" id="remember-hint" hidden>Токен сохранится в файле, зашифрованном средствами Windows. Прочитать его можно только под вашей учётной записью на этом компьютере.</p>
       <button class="primary" id="connect-button">Подключиться</button>
       <p class="error" id="login-error" role="alert" hidden></p>
+      <details id="token-help">
+        <summary>Как получить токен</summary>
+        <ol>
+          <li>Если Jira открывается только через VPN, подключите его.</li>
+          <li>Откройте страницу токенов и войдите в Jira под своей учётной записью.
+            <button type="button" id="open-token-page">Открыть страницу токенов</button></li>
+          <li>Нажмите «Создать токен» (Create token), введите название, например Deonix Desk, и при желании срок действия.</li>
+          <li>Сразу скопируйте токен: Jira показывает его только один раз. Вставьте его в поле выше.</li>
+        </ol>
+        <p class="hint">Страница не открылась? В Jira нажмите на свой аватар справа вверху, выберите «Профиль» и раздел Personal access tokens. Если раздела нет, обратитесь к администратору Jira. Когда срок токена закончится, создайте новый.</p>
+      </details>
     </form>
   </section>
   <nav class="actions" id="navigation" hidden aria-label="Работа с задачами">
