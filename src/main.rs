@@ -8,19 +8,46 @@ mod watch;
 
 #[cfg(target_os = "windows")]
 use serde_json::json;
-use std::{error::Error, path::PathBuf, sync::mpsc, thread};
+use std::{
+    error::Error,
+    path::{Path, PathBuf},
+    sync::mpsc,
+    thread,
+};
 use tao::{
     dpi::LogicalSize,
     event::{Event, WindowEvent},
     event_loop::{ControlFlow, EventLoopBuilder},
     window::WindowBuilder,
 };
-use wry::{NewWindowResponse, WebViewBuilder};
+use wry::{NewWindowResponse, WebContext, WebViewBuilder};
 
 fn main() {
     if let Err(error) = run() {
-        eprintln!("Jira Desk: {error}");
+        eprintln!("Deonix Desk: {error}");
+        #[cfg(target_os = "windows")]
+        show_error(&error.to_string());
         std::process::exit(1);
+    }
+}
+
+/// У оконной программы нет консоли, поэтому причину показываем в окне.
+#[cfg(target_os = "windows")]
+fn show_error(error: &str) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR, MB_OK};
+    let wide = |text: &str| text.encode_utf16().chain([0]).collect::<Vec<u16>>();
+    let title = wide("Deonix Desk");
+    let text = wide(&format!(
+        "Не удалось запустить программу. Проверьте, что установлен Microsoft Edge WebView2 Runtime.\n\n{error}"
+    ));
+    // SAFETY: обе строки заканчиваются нулём и живут до закрытия окна.
+    unsafe {
+        MessageBoxW(
+            std::ptr::null_mut(),
+            text.as_ptr(),
+            title.as_ptr(),
+            MB_OK | MB_ICONERROR,
+        );
     }
 }
 
@@ -31,13 +58,15 @@ fn data_dir() -> Option<PathBuf> {
             .filter(|path| path.is_absolute())
     };
     if cfg!(target_os = "windows") {
-        Some(from("APPDATA")?.join("JiraDesk"))
+        let base = from("APPDATA")?;
+        Some(store::adopt(base.join("JiraDesk"), base.join("DeonixDesk")))
     } else if cfg!(target_os = "macos") {
-        Some(from("HOME")?.join("Library/Application Support/JiraDesk"))
+        let base = from("HOME")?.join("Library/Application Support");
+        Some(store::adopt(base.join("JiraDesk"), base.join("DeonixDesk")))
     } else {
         from("XDG_CONFIG_HOME")
             .or_else(|| Some(from("HOME")?.join(".config")))
-            .map(|path| path.join("jira-desk"))
+            .map(|base| store::adopt(base.join("jira-desk"), base.join("deonix-desk")))
     }
 }
 
@@ -52,8 +81,11 @@ enum AppEvent {
 }
 
 #[cfg(target_os = "windows")]
-fn notifier(proxy: tao::event_loop::EventLoopProxy<AppEvent>) -> Option<watch::Notifier> {
-    let toasts = toast::Toasts::new(data_dir().as_deref());
+fn notifier(
+    proxy: tao::event_loop::EventLoopProxy<AppEvent>,
+    dir: Option<&Path>,
+) -> Option<watch::Notifier> {
+    let toasts = toast::Toasts::new(dir);
     // Прокси нельзя использовать из нескольких потоков сразу, поэтому он под замком.
     let proxy = std::sync::Mutex::new(proxy);
     Some(std::sync::Arc::new(move |notice: watch::Notice| {
@@ -67,7 +99,10 @@ fn notifier(proxy: tao::event_loop::EventLoopProxy<AppEvent>) -> Option<watch::N
 }
 
 #[cfg(not(target_os = "windows"))]
-fn notifier(_: tao::event_loop::EventLoopProxy<AppEvent>) -> Option<watch::Notifier> {
+fn notifier(
+    _: tao::event_loop::EventLoopProxy<AppEvent>,
+    _: Option<&Path>,
+) -> Option<watch::Notifier> {
     None
 }
 
@@ -76,9 +111,10 @@ fn run() -> Result<(), Box<dyn Error>> {
     let proxy = events.create_proxy();
     let (send, receive) = mpsc::channel::<jira::Request>();
     let client = jira::Client::new()?;
-    let notify = notifier(events.create_proxy());
+    let dir = data_dir();
+    let notify = notifier(events.create_proxy(), dir.as_deref());
     thread::spawn(move || {
-        let mut session = jira::Session::new(client, store::Store::new(data_dir()), notify);
+        let mut session = jira::Session::new(client, store::Store::new(dir), notify);
         for request in receive {
             let proxy = proxy.clone();
             session.handle(request, move |reply| {
@@ -88,7 +124,7 @@ fn run() -> Result<(), Box<dyn Error>> {
     });
 
     let builder = WindowBuilder::new()
-        .with_title("Jira Desk")
+        .with_title("Deonix Desk")
         .with_inner_size(LogicalSize::new(1150., 770.))
         .with_min_inner_size(LogicalSize::new(640., 470.));
     #[cfg(target_os = "windows")]
@@ -107,7 +143,14 @@ fn run() -> Result<(), Box<dyn Error>> {
     let html = include_str!("index.html")
         .replace("/* APP_SCRIPT */", include_str!("app.js"))
         .replace("/* DASHBOARD_SCRIPT */", include_str!("dashboard.js"));
-    let builder = WebViewBuilder::new()
+    // Без этого WebView2 держит служебные файлы рядом с программой.
+    let cache = if cfg!(target_os = "windows") {
+        std::env::var_os("LOCALAPPDATA").map(|path| PathBuf::from(path).join("DeonixDesk"))
+    } else {
+        None
+    };
+    let mut context = WebContext::new(cache);
+    let builder = WebViewBuilder::new_with_web_context(&mut context)
         .with_incognito(true)
         .with_background_color((0, 0, 0, 255))
         .with_html(html)

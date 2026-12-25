@@ -59,5 +59,5 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![jira_request])
         .run(tauri::generate_context!())
-        .expect("Unable to start Jira Desk");
+        .expect("Unable to start Deonix Desk");
 }

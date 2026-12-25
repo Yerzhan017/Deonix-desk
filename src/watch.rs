@@ -140,7 +140,7 @@ fn grouped(mut notices: Vec<Notice>) -> Vec<Notice> {
         notices.push(Notice {
             key: None,
             title: format!("Ещё новых комментариев: {}", rest.len()),
-            lines: vec!["Откройте Jira Desk, чтобы посмотреть.".into()],
+            lines: vec!["Откройте Deonix Desk, чтобы посмотреть.".into()],
         });
     }
     notices

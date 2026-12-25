@@ -280,7 +280,7 @@ impl Client {
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(Duration::from_secs(8))
             .timeout(Duration::from_secs(20))
-            .user_agent(concat!("JiraDesk/", env!("CARGO_PKG_VERSION")))
+            .user_agent(concat!("DeonixDesk/", env!("CARGO_PKG_VERSION")))
             .build()
             .map(|http| Self {
                 http,
@@ -644,7 +644,7 @@ impl Session {
                     .ok_or("Уведомления доступны только в Windows.")?;
                 notify(Notice {
                     key: None,
-                    title: "Jira Desk".into(),
+                    title: "Deonix Desk".into(),
                     lines: vec!["Уведомления работают.".into()],
                 })?;
                 return Ok(Value::Null);
@@ -966,7 +966,7 @@ impl Session {
                         let extension = viewable_extension(&item.filename)
                             .ok_or("Для этого типа файла используйте скачивание.")?;
                         let folder = tempfile::Builder::new()
-                            .prefix("jira-desk-")
+                            .prefix("deonix-desk-")
                             .tempdir()
                             .map_err(|_| "Не удалось подготовить временную папку.")?;
                         let file = folder.path().join(format!("attachment.{extension}"));

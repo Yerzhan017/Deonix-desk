@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Установщик для текущего пользователя, права администратора не нужны.
+     UpgradeCode менять нельзя: по нему новая версия находит и заменяет старую. -->
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="*" Name="Deonix Desk" Manufacturer="DeoniX" Version="$(var.Version)"
+           Language="1049" Codepage="1251" UpgradeCode="16C7EE0B-B8AC-40ED-A485-A56A5A0A4D00">
+    <Package InstallerVersion="500" Compressed="yes" InstallScope="perUser"
+             Description="Deonix Desk" Manufacturer="DeoniX" SummaryCodepage="1251"/>
+    <MajorUpgrade DowngradeErrorMessage="Уже установлена более новая версия Deonix Desk."/>
+    <Media Id="1" Cabinet="app.cab" EmbedCab="yes"/>
+    <Icon Id="app.ico" SourceFile="assets/icon.ico"/>
+    <Property Id="ARPPRODUCTICON" Value="app.ico"/>
+    <Property Id="ARPNOMODIFY" Value="1"/>
+    <!-- wixl не записывает версии файлов, поэтому при обновлении заменяем все файлы. -->
+    <Property Id="REINSTALLMODE" Value="amus"/>
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="LocalAppDataFolder">
+        <Directory Id="UserPrograms" Name="Programs">
+          <Directory Id="INSTALLDIR" Name="Deonix Desk">
+            <Component Id="Program" Guid="DA164CFF-F91E-475B-B093-C600FEBE767F" Win64="yes">
+              <File Id="DeonixDesk.exe" Name="DeonixDesk.exe" Source="$(var.Files)/DeonixDesk.exe"/>
+              <File Id="WebView2Loader.dll" Name="WebView2Loader.dll" Source="$(var.Files)/WebView2Loader.dll"/>
+              <RegistryValue Root="HKCU" Key="Software\DeoniX\Deonix Desk" Name="Installed" Type="integer" Value="1" KeyPath="yes"/>
+              <RemoveFolder Id="RemoveInstallDir" On="uninstall"/>
+            </Component>
+            <!-- Программа сама записывает эти значения при запуске. Здесь они нужны,
+                 чтобы удаление программы убрало их из реестра. -->
+            <Component Id="Notifications" Guid="3AFEE510-5A15-4212-84A9-A6D3B839BDF4" Win64="yes">
+              <RegistryValue Root="HKCU" Key="Software\Classes\AppUserModelId\DeoniX.DeonixDesk" Name="DisplayName" Type="string" Value="Deonix Desk" KeyPath="yes"/>
+              <RegistryValue Root="HKCU" Key="Software\Classes\AppUserModelId\DeoniX.DeonixDesk" Name="IconUri" Type="string" Value="[AppDataFolder]DeonixDesk\icon.png"/>
+            </Component>
+          </Directory>
+        </Directory>
+      </Directory>
+      <Directory Id="AppDataFolder"/>
+      <Directory Id="ProgramMenuFolder">
+        <Component Id="MenuShortcut" Guid="F872CD6C-FAF5-43CF-B2D5-DA017285ABCC" Win64="yes">
+          <Shortcut Id="MenuLink" Name="Deonix Desk" Target="[INSTALLDIR]DeonixDesk.exe" WorkingDirectory="INSTALLDIR" Icon="app.ico"/>
+          <RegistryValue Root="HKCU" Key="Software\DeoniX\Deonix Desk" Name="MenuShortcut" Type="integer" Value="1" KeyPath="yes"/>
+        </Component>
+      </Directory>
+      <Directory Id="DesktopFolder">
+        <Component Id="DesktopShortcut" Guid="3AB20B70-14E3-4320-8A41-00DC61C1DBF3" Win64="yes">
+          <Shortcut Id="DesktopLink" Name="Deonix Desk" Target="[INSTALLDIR]DeonixDesk.exe" WorkingDirectory="INSTALLDIR" Icon="app.ico"/>
+          <RegistryValue Root="HKCU" Key="Software\DeoniX\Deonix Desk" Name="DesktopShortcut" Type="integer" Value="1" KeyPath="yes"/>
+        </Component>
+      </Directory>
+    </Directory>
+    <Feature Id="Main" Title="Deonix Desk" Level="1">
+      <ComponentRef Id="Program"/>
+      <ComponentRef Id="Notifications"/>
+      <ComponentRef Id="MenuShortcut"/>
+      <ComponentRef Id="DesktopShortcut"/>
+    </Feature>
+  </Product>
+</Wix>

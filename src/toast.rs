@@ -10,7 +10,7 @@ use windows::{
 };
 use windows_sys::Win32::System::Registry::{RegSetKeyValueW, HKEY_CURRENT_USER, REG_SZ};
 
-const APP_ID: &str = "DeoniX.JiraDesk";
+const APP_ID: &str = "DeoniX.DeonixDesk";
 const ICON: &[u8] = include_bytes!("../assets/icon-64.png");
 const KEPT: usize = 20;
 
@@ -22,7 +22,7 @@ pub struct Toasts {
 impl Toasts {
     /// Windows показывает уведомления обычной программы, только если её имя есть в реестре.
     pub fn new(dir: Option<&Path>) -> Self {
-        register("DisplayName", "Jira Desk");
+        register("DisplayName", "Deonix Desk");
         if let Some(dir) = dir {
             let icon = dir.join("icon.png");
             if std::fs::create_dir_all(dir)
@@ -54,7 +54,7 @@ impl Toasts {
             .is_ok_and(|setting| setting != NotificationSetting::Enabled)
         {
             return Ok(Err(
-                "Уведомления Jira Desk выключены в параметрах Windows.".into()
+                "Уведомления Deonix Desk выключены в параметрах Windows.".into(),
             ));
         }
         let document = XmlDocument::new()?;

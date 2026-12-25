@@ -1,5 +1,6 @@
 /target/
-/JiraDesk.exe
-/JiraDesk-*.exe
+/dist/
+/DeonixDesk*.exe
+/DeonixDesk*.msi
 /WebView2Loader.dll
 *.exe.WebView2/

@@ -39,6 +39,15 @@ pub struct Board {
     pub kind: String,
 }
 
+/// Переносит папку, оставшуюся от прежнего названия программы, вместе с токенами.
+/// Если перенести не вышло, программа продолжает работать со старой папкой.
+pub fn adopt(old: PathBuf, new: PathBuf) -> PathBuf {
+    if !new.exists() && old.is_dir() && fs::rename(&old, &new).is_err() {
+        return old;
+    }
+    new
+}
+
 pub struct Store {
     dir: Option<PathBuf>,
     settings: Settings,
@@ -263,6 +272,26 @@ mod tests {
         assert_eq!(open().servers(), [DEFAULT_SERVER, "https://other.example/"]);
         open().forget_server("https://other.example/").unwrap();
         assert_eq!(open().servers(), [DEFAULT_SERVER]);
+    }
+
+    #[test]
+    fn renamed_program_keeps_settings() {
+        let dir = tempfile::tempdir().unwrap();
+        let (old, new) = (dir.path().join("JiraDesk"), dir.path().join("DeonixDesk"));
+        assert_eq!(adopt(old.clone(), new.clone()), new);
+        assert!(!new.exists());
+        Store::new(Some(old.clone()))
+            .remember_server("https://a/")
+            .unwrap();
+        fs::write(old.join("tokens.dat"), b"sealed").unwrap();
+        assert_eq!(adopt(old.clone(), new.clone()), new);
+        assert!(!old.exists());
+        assert_eq!(Store::new(Some(new.clone())).servers()[0], "https://a/");
+        assert_eq!(fs::read(new.join("tokens.dat")).unwrap(), b"sealed");
+        // Новая папка важнее, даже если старая появится снова.
+        fs::create_dir(&old).unwrap();
+        assert_eq!(adopt(old.clone(), new.clone()), new);
+        assert!(old.exists() && new.join("tokens.dat").exists());
     }
 
     #[test]

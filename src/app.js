@@ -1306,7 +1306,7 @@ el("notifications").onclick = () => operation("Уведомления", async (r
   row.append(box, document.createTextNode("Сообщать о новых комментариях к моим задачам"));
   const hint = document.createElement("p");
   hint.className = "hint";
-  hint.textContent = "Jira Desk проверяет задачи раз в минуту, пока программа открыта и вы подключены. Окно можно свернуть. О ваших собственных комментариях программа не сообщает.";
+  hint.textContent = "Deonix Desk проверяет задачи раз в минуту, пока программа открыта и вы подключены. Окно можно свернуть. О ваших собственных комментариях программа не сообщает.";
   operationBody.append(row, hint, button("Показать пробное уведомление", async () => {
     status("operation-error");
     try { await run("test_notification"); } catch (error) { fail(error); }
