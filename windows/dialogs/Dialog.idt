@@ -1,11 +1,11 @@
 Dialog	HCentering	VCentering	Width	Height	Attributes	Title	Control_First	Control_Default	Control_Cancel
 s72	i2	i2	i2	i2	I4	L128	s50	S50	S50
 Dialog	Dialog
-StartDlg	50	50	330	180	7	Установка [ProductName]	Install	Install	Cancel
-RepairDlg	50	50	330	180	7	Установка [ProductName]	Repair	Repair	Cancel
-ProgressDlg	50	50	330	180	5	Установка [ProductName]	Cancel	Cancel	Cancel
-DoneDlg	50	50	330	180	7	Установка [ProductName]	Close	Close	Close
-CancelDlg	50	50	330	180	7	Установка [ProductName]	Close	Close	Close
-FailDlg	50	50	330	180	7	Установка [ProductName]	Close	Close	Close
-FilesInUse	50	50	330	180	23	Установка [ProductName]	Retry	Retry	Exit
+StartDlg	50	50	370	230	7	Установка [ProductName]	Install	Install	Cancel
+RepairDlg	50	50	370	230	7	Установка [ProductName]	Repair	Repair	Cancel
+ProgressDlg	50	50	370	230	5	Установка [ProductName]	Cancel	Cancel	Cancel
+DoneDlg	50	50	370	230	7	Установка [ProductName]	Close	Close	Close
+CancelDlg	50	50	370	230	7	Установка [ProductName]	Close	Close	Close
+FailDlg	50	50	370	230	7	Установка [ProductName]	Close	Close	Close
+FilesInUse	50	50	370	230	23	Установка [ProductName]	Retry	Retry	Exit
 ErrorDlg	50	50	270	105	65543	Установка [ProductName]	ErrorText		

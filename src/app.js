@@ -236,7 +236,7 @@ el("connect").onsubmit = async event => {
   el("login").hidden = true;
   el("account").hidden = el("workspace").hidden = el("home").hidden = false;
   el("navigation").hidden = false;
-  request("notifications").then(({ data }) => { el("notifications").hidden = !data?.available; });
+  request("notifications").then(({ data }) => { canNotify = Boolean(data?.available); });
   loadPage(0);
   loadHome();
 };
@@ -251,7 +251,7 @@ el("logout").onclick = () => {
   el("filters").textContent = "Фильтры";
   sortMode = "";
   el("sort").textContent = "Сортировка";
-  el("workspace").classList.remove("detail-open");
+  el("workspace").classList.remove("detail-open", "split");
   listMode = {};
   el("list-title").textContent = "Мои задачи";
   el("jql").value = "";
@@ -289,11 +289,15 @@ async function loadPage(start) {
   const generation = session;
   const serial = ++listRequest;
   controls(true);
-  status("list-message", "Загрузка задач…");
+  // Заполненный список остаётся на месте, иначе строка о загрузке сдвигала бы его.
+  const filled = el("tasks").children.length > 0;
+  status("list-message", filled ? "" : "Загрузка задач…");
+  el("tasks").classList.toggle("loading", filled);
   const source = listMode.jql ?? (listMode.board ? "" : defaultJql);
   const jql = sortMode ? sortedQuery(source, sortMode) : source;
   const { data, error } = await request(listMode.board ? "board_issues" : "list", { start, ...listMode, jql });
   if (session !== generation || serial !== listRequest) return;
+  el("tasks").classList.remove("loading");
   if (error) {
     status("list-message", error, true);
     controls(false);
@@ -368,6 +372,8 @@ function toJiraDateTime(text) {
   return date.toISOString().replace("Z", "+0000");
 }
 
+const pause = time => new Promise(resolve => setTimeout(resolve, time));
+
 async function loadIssue(key, focus = true) {
   showView("tasks");
   const generation = ++issueRequest;
@@ -376,9 +382,22 @@ async function loadIssue(key, focus = true) {
   for (const button of el("tasks").children) {
     button.setAttribute("aria-pressed", String(button.dataset.key === key));
   }
-  el("issue").hidden = true;
+  el("workspace").classList.add("split");
+  const card = el("issue");
+  const answer = request("issue", { key });
+  const permissions = request("permissions", { key });
+  if (!card.hidden) {
+    // Прежняя задача сначала плавно уходит, потом появляется новая.
+    card.classList.add("leaving");
+    await pause(220);
+    if (generation !== issueRequest) return;
+  }
+  card.hidden = true;
+  card.classList.remove("leaving");
   status("detail-message", `Загрузка ${key}…`, false, true);
-  const { data, error } = await request("issue", { key });
+  const { data, error } = await answer;
+  // Кнопки зависят от прав. Немного ждём их, чтобы карточка появилась сразу целиком.
+  const rights = error ? null : await Promise.race([permissions, pause(800)]);
   if (generation !== issueRequest) return;
   if (error) {
     status("detail-message", error, true);
@@ -407,13 +426,13 @@ async function loadIssue(key, focus = true) {
     el("metadata").append(term, definition);
   }
   status("detail-message");
-  el("issue").hidden = false;
   renderCardFiles(data);
   resetComments();
-  renderActions(data);
+  renderActions(data, rights ?? permissions);
   loadComments(data.key);
+  card.hidden = false;
   el("detail").scrollTop = 0;
-  if (focus) el("summary").focus();
+  if (focus) el("summary").focus({ preventScroll: true });
 }
 
 el("back-to-list").onclick = () => el("workspace").classList.remove("detail-open");
@@ -431,7 +450,19 @@ function setList(title, mode) {
   loadPage(0);
 }
 
-el("mine").onclick = () => setList("Мои задачи", {});
+/** Закрывает карточку: снова видны короткий список и статистика под ним. */
+function closeIssue() {
+  issueRequest++;
+  selected = null;
+  el("workspace").classList.remove("split", "detail-open");
+  el("issue").hidden = true;
+  status("detail-message", "Выберите задачу из списка.");
+}
+
+el("mine").onclick = () => {
+  closeIssue();
+  setList("Мои задачи", {});
+};
 el("sort").onclick = () => operation("Сортировка задач", () => {
   for (const [id, label] of sortOptions) {
     const row = document.createElement("p");
@@ -783,28 +814,76 @@ function saved(key) {
   loadIssue(key, false);
 }
 
-async function renderActions(issue) {
+/** reply содержит права пользователя или обещание, если Jira ещё не ответила. */
+async function renderActions(issue, reply) {
   const { key } = issue;
   const serial = issueRequest;
   const target = el("issue-actions");
-  target.replaceChildren(
-    button("Права в Jira", () => permissionPanel(key)),
-    button("Вложения", () => attachments(issue, false)),
-    button("Связи задач", () => issueLinks(issue, false)),
-  );
-  status("action-message", "Проверка прав…");
-  const { data, error } = await request("permissions", { key });
+  target.replaceChildren();
+  status("action-message", reply instanceof Promise ? "Проверка прав…" : "");
+  const { data, error } = reply instanceof Promise ? await reply : reply;
   if (serial !== issueRequest) return;
   status("action-message", error || "", Boolean(error));
-  if (!data) return;
-  const can = id => data.permissions?.[id]?.havePermission === true;
+  const can = id => data?.permissions?.[id]?.havePermission === true;
   if (can("ADD_COMMENTS")) commentForm(key);
-  target.children[1].onclick = () => attachments(issue, can("CREATE_ATTACHMENTS"));
-  target.children[2].onclick = () => issueLinks(issue, can("LINK_ISSUES"));
-  if (can("EDIT_ISSUES")) target.append(button("Редактировать", () => editIssue(issue)));
+  if (can("WORK_ON_ISSUES")) {
+    const log = button("Списать время", () => logTime({ key, summary: issue.fields.summary }));
+    log.className = "primary";
+    target.append(log);
+  }
   if (can("TRANSITION_ISSUES")) target.append(button("Сменить статус", () => transitionIssue(key)));
+  if (can("EDIT_ISSUES")) target.append(button("Редактировать", () => editIssue(issue)));
   if (can("ASSIGN_ISSUES")) target.append(button("Назначить", () => assignment(key)));
-  if (can("WORK_ON_ISSUES")) target.append(button("Списать время", () => logTime({ key, summary: issue.fields.summary })));
+  target.append(moreButton(() => [
+    ["Вложения", () => attachments(issue, can("CREATE_ATTACHMENTS"))],
+    ["Связи задач", () => issueLinks(issue, can("LINK_ISSUES"))],
+    ["Права в Jira", () => permissionPanel(key)],
+  ]));
+}
+
+/** Открывает панель под кнопкой, повторное нажатие её закрывает. */
+function dropdown(anchor, panel, opened) {
+  const isOpen = () => anchor.getAttribute("aria-expanded") === "true";
+  let pressedOpen = false;
+  anchor.setAttribute("aria-expanded", "false");
+  // Браузер закрывает панель раньше, чем приходит click, поэтому состояние запоминаем при нажатии.
+  anchor.onpointerdown = () => { pressedOpen = isOpen(); };
+  anchor.onclick = () => {
+    const close = pressedOpen || isOpen();
+    pressedOpen = false;
+    if (close) {
+      panel.hidePopover();
+      return;
+    }
+    opened();
+    const place = anchor.getBoundingClientRect();
+    const width = document.documentElement.clientWidth;
+    panel.style.top = `${place.bottom + 8}px`;
+    panel.style.right = `${Math.min(Math.max(12, width - place.right), Math.max(12, width - panel.offsetWidth - 12))}px`;
+    const watch = event => {
+      const open = event.newState === "open";
+      anchor.setAttribute("aria-expanded", String(open));
+      if (open) return;
+      panel.removeEventListener("beforetoggle", watch);
+    };
+    panel.addEventListener("beforetoggle", watch);
+    panel.showPopover();
+  };
+}
+
+function moreButton(items) {
+  const anchor = button("Ещё");
+  anchor.className = "caret";
+  setUpMore(anchor, items);
+  return anchor;
+}
+
+function setUpMore(anchor, items) {
+  const panel = el("menu");
+  dropdown(anchor, panel, () => panel.replaceChildren(...items().map(([label, run]) => button(label, () => {
+    panel.hidePopover();
+    run();
+  }))));
 }
 
 function issueLinks(issue, canLink) {
@@ -1302,7 +1381,7 @@ function boardGroups(favorites, boards, text) {
   };
 }
 
-el("notifications").onclick = () => operation("Уведомления", async (run, active, fail) => {
+const showNotifications = () => operation("Уведомления", async (run, active, fail) => {
   const { enabled } = await run("notifications");
   if (!active()) return;
   const row = document.createElement("label");
@@ -1334,7 +1413,7 @@ window.openIssue = key => {
   if (key && el("login").hidden) loadIssue(key);
 };
 
-el("api-access").onclick = () => operation("Доступ к API Jira", async (run, active) => {
+const checkApi = () => operation("Доступ к API Jira", async (run, active) => {
   operationBody.textContent = "Проверка API с вашей учётной записью…";
   const checks = await run("api_access");
   if (!active()) return;
@@ -1346,6 +1425,13 @@ el("api-access").onclick = () => operation("Доступ к API Jira", async (ru
     operationBody.append(row);
   }
 });
+
+let canNotify = false;
+setUpMore(el("more"), () => [
+  ...canNotify ? [["Уведомления", showNotifications]] : [],
+  ["Проверить API", checkApi],
+  ["Оформление", () => el("appearance").onclick()],
+]);
 
 let toastTimer;
 
@@ -1431,11 +1517,18 @@ el("appearance").onclick = () => operation("Оформление", (run, active,
   hint.className = "hint";
   hint.textContent = calmMotion()
     ? "В настройках Windows отключены эффекты анимации, поэтому фон сейчас неподвижен."
-    : "Выбор сохранится. Пока окно неактивно, фон не движется и не нагружает компьютер.";
+    : "Выбор сохранится. Если окном не пользуются больше минуты, фон замирает и не нагружает компьютер.";
   operationBody.append(tiles, row, hint);
 });
 
-const watchFocus = () => el("backdrop").classList.toggle("idle", document.hidden || !document.hasFocus());
+// Фон замирает, если окно скрыто или им не пользуются больше минуты.
+let idleTimer;
+const watchFocus = () => {
+  const layer = el("backdrop").classList;
+  clearTimeout(idleTimer);
+  layer.toggle("idle", document.hidden);
+  if (!document.hidden && !document.hasFocus()) idleTimer = setTimeout(() => layer.add("idle"), 60000);
+};
 for (const name of ["focus", "blur"]) window.addEventListener(name, watchFocus);
 document.addEventListener("visibilitychange", watchFocus);
 

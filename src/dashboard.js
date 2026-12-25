@@ -186,6 +186,9 @@ function showView(name) {
   el("dashboard").hidden = name !== "dashboard";
   el("timesheet").hidden = name !== "timesheet";
   document.body.classList.toggle("on-dashboard", name !== "tasks");
+  for (const [id, view] of [["mine", "tasks"], ["dashboards", "dashboard"], ["timesheet-open", "timesheet"]]) {
+    el(id).setAttribute("aria-pressed", String(view === name));
+  }
 }
 
 const listLink = (label, title, jql) => {

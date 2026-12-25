@@ -9,7 +9,7 @@
 <title>Deonix Desk</title>
 <style>
 * { box-sizing: border-box }
-:root { color-scheme: dark; color: var(--text); background: #0e141d; font: 15px system-ui, sans-serif; --card: #1c1c1e; --raised: #2c2c2e; --text: #fff; --muted: #aeaeb2; --line: #3a3a3c; --blue: #0091ff; --tint: #03294b; --tint-hover: #053a69; --fill: #0074e0 }
+:root { color-scheme: dark; color: var(--text); background: #0e141d; font: 15px system-ui, sans-serif; --card: #1c1c1e; --raised: #2c2c2e; --text: #fff; --muted: #aeaeb2; --line: #3a3a3c; --blue: #7ab2f5; --tint: #ffffff14; --tint-hover: #ffffff24; --button: #2a3a52; --button-hover: #344863; --button-line: #435a7b; --main: #3a5784; --main-hover: #45669a; --main-line: #5c7fb3; --ease: cubic-bezier(.22, .7, .25, 1) }
 html { scrollbar-gutter: stable }
 html:has(dialog[open]) { overflow: hidden }
 body { margin: 0 }
@@ -18,18 +18,20 @@ header { color: var(--text); height: 64px; padding: 0 26px; display: flex; align
 .brand { white-space: nowrap; font-size: 20px; font-weight: 700; margin-right: auto }
 .account { display: flex; gap: 14px; align-items: center; min-width: 0 }
 .account span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
-main { max-width: 1440px; margin: auto; padding: 24px }
+main { max-width: 1760px; margin: auto; padding: 24px }
 button, input { font: inherit }
-button { cursor: pointer; border: 1px solid transparent; background: var(--tint); color: var(--blue); border-radius: 999px; padding: 8px 15px; transition: background-color .15s, border-color .15s, color .15s, opacity .15s, scale .15s }
+button { cursor: pointer; border: 1px solid var(--button-line); background: var(--button); color: #eaf1fb; font-weight: 500; border-radius: 12px; padding: 8px 15px; transition: background-color .2s, border-color .2s, color .2s, opacity .2s, scale .2s }
 button:active:enabled { scale: .97 }
 #tasks button:active, .board button:active, .sheet button:active, .link:active { scale: none }
-button:hover:enabled { background: var(--tint-hover) }
+button:hover:enabled { background: var(--button-hover) }
 button[aria-pressed=true] { border-color: var(--blue) }
 button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px }
 button:disabled { opacity: .55; cursor: default }
-.primary { background: var(--fill); color: #fff }
-.primary:hover:enabled { background: #0a84ff }
-.card { background: rgb(28 28 30 / .82); border: 0; border-radius: 22px; overflow: hidden; min-width: 0 }
+form > button + button { margin-left: 8px }
+#navigation > button, #query button { min-height: 41px }
+.primary { background: var(--main); border-color: var(--main-line); color: #fff }
+.primary:hover:enabled { background: var(--main-hover) }
+.card { background: rgb(27 28 32 / .88); border: 0; border-radius: 22px; overflow: hidden; min-width: 0 }
 .login { margin: 5vh auto 0; max-width: 440px; padding: 28px }
 h1, h2, h3, p { margin-top: 0 }
 h1 { font-size: 27px; margin-bottom: 8px }
@@ -37,7 +39,7 @@ h2 { font-size: 22px; overflow-wrap: anywhere }
 p, label { line-height: 1.55 }
 .hint, .muted { color: var(--muted) }
 label { display: block; font-weight: 600; margin-top: 22px }
-input { display: block; width: 100%; color: var(--text); background: var(--raised); border: 1px solid transparent; border-radius: 10px; padding: 10px 11px; margin: 7px 0 13px }
+input { display: block; width: 100%; color: var(--text); background: var(--raised); border: 1px solid transparent; border-radius: 10px; padding: 10px 14px; margin: 7px 0 13px }
 details { margin-top: 20px; interpolate-size: allow-keywords }
 details::details-content { height: 0; opacity: 0; overflow: clip; transition: height .3s ease, opacity .3s ease, content-visibility .3s allow-discrete }
 details[open]::details-content { height: auto; opacity: 1 }
@@ -58,7 +60,7 @@ details li button { display: block; margin-top: 7px }
 .toolbar, .pager { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 14px }
 .toolbar { flex-wrap: wrap }
 .toolbar h2 { overflow-wrap: normal; margin: 0 auto 0 0; font-size: clamp(17px, 2.1vw, 22px) }
-.toolbar button { flex: none }
+.toolbar button { flex: none; padding: 7px 13px; font-size: 14px }
 fieldset { border: 1px solid var(--line); border-radius: 12px; margin: 14px 0 0 }
 legend { color: var(--muted); padding: 0 6px }
 .status-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 4px 12px; max-height: 200px; overflow: auto; overscroll-behavior: contain }
@@ -75,16 +77,21 @@ fieldset .hint { margin: 0 0 8px; font-size: 13px }
 .key { font: 600 1em ui-monospace, Menlo, Consolas, monospace; color: var(--blue) }
 .chip { background: var(--raised); color: #fff; border-radius: 999px; padding: 2px 10px }
 [aria-pressed=true] .chip { background: var(--line) }
-.chip.indeterminate { background: #192c3d }
+.chip.indeterminate { background: #24384d }
 .chip.done { background: #17351f }
 .detail.card { overflow: auto }
-.detail { padding: 22px; position: sticky; top: 12px; max-height: calc(100vh - 36px); overflow: auto; overscroll-behavior: contain; overflow-wrap: anywhere }
+.detail { padding: 24px 26px; overflow: auto; overscroll-behavior: contain; overflow-wrap: anywhere }
 dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 8px 15px; margin-bottom: 24px }
 dt { color: var(--muted) }
 dd { margin: 0 }
-#description { white-space: pre-wrap }
+#description { white-space: pre-wrap; max-width: 110ch; line-height: 1.6 }
 .actions { display: flex; gap: 8px; flex-wrap: wrap; margin: 12px 0 }
-#navigation { margin: 0 0 14px }
+#issue-actions { margin: 4px 0 22px }
+#navigation { margin: 0 0 16px }
+#navigation > button:not(.primary, .caret) { background: none; border-color: transparent }
+.account:not([hidden]) + #appearance { display: none }
+#navigation > button:not(.primary, .caret):hover { background: var(--tint) }
+#navigation > button[aria-pressed=true]:not(.primary, .caret) { background: var(--tint-hover); border-color: transparent; font-weight: 600 }
 #query { display: flex; gap: 8px; align-items: center; flex: 1 1 360px }
 #query input { margin: 0; background: var(--card) }
 ::placeholder { color: #8e8e93; opacity: 1 }
@@ -126,11 +133,18 @@ label input, label select, label textarea { font-weight: normal }
 .pin { flex: none; font-size: 12px; padding: 4px 10px }
 #home { margin-top: 18px }
 #home-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr)); gap: 18px; align-items: start }
-@media (min-width: 721px) { .with-home #tasks { max-height: max(300px, 46vh); overflow: auto; overscroll-behavior: contain } }
+@media (min-width: 721px) {
+  .with-home .layout:not(.split) #tasks { max-height: max(300px, 46vh); overflow: auto; overscroll-behavior: contain }
+  /* С открытой задачей список и карточка стоят рядом, как два окна одной высоты. */
+  .layout > section { interpolate-size: allow-keywords; height: auto; transition: height .55s var(--ease) }
+  .split > section { height: max(420px, calc(100vh - 178px)) }
+  .task-list { display: flex; flex-direction: column }
+  .split #tasks { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain }
+}
 .gadget-body { padding: 14px 16px; font-size: 14px }
 .gadget-body > :last-child { margin-bottom: 0 }
 .gadget .error { margin: 0; background: #3a1d1c; border-radius: 10px; padding: 10px 12px }
-.link { background: none; border: 0; border-radius: 4px; padding: 0; text-align: left; overflow-wrap: anywhere }
+.link { color: var(--blue); background: none; border: 0; border-radius: 4px; padding: 0; text-align: left; overflow-wrap: anywhere }
 .link:hover:enabled { background: none; text-decoration: underline }
 .table-scroll { overflow: auto; max-height: 480px; margin-bottom: 10px }
 table { border-collapse: collapse; width: 100% }
@@ -183,7 +197,28 @@ td { border-bottom: 1px solid #2c2c2e }
 ::-webkit-scrollbar-thumb { background: #545458; background-clip: padding-box; border: 3px solid transparent; border-radius: 999px }
 ::-webkit-scrollbar-thumb:hover { background-color: #7c7c80 }
 dialog::backdrop { background: #000000a6 }
-textarea, select { display: block; width: 100%; margin: 6px 0 12px; padding: 8px; font: inherit; color: var(--text); background: var(--raised); border: 1px solid transparent; border-radius: 10px }
+textarea, select { display: block; width: 100%; margin: 6px 0 12px; padding: 10px 14px; font: inherit; color: var(--text); background: var(--raised); border: 1px solid transparent; border-radius: 10px }
+/* Стрелка стоит от правого края на том же расстоянии, что текст от левого. */
+select:not([multiple]) { cursor: pointer; appearance: none; transition: background-color .2s, border-color .2s; background-image: linear-gradient(45deg, transparent 50%, var(--muted) 50%), linear-gradient(-45deg, transparent 50%, var(--muted) 50%); background-position: right 20px center, right 14px center; background-size: 6px 6px; background-repeat: no-repeat }
+select:not([multiple]):hover:enabled { background-color: #37373a }
+@supports (appearance: base-select) {
+  select:not([multiple]), ::picker(select) { appearance: base-select }
+  select:not([multiple]) { display: flex; align-items: center; justify-content: space-between; gap: 12px; background-image: none }
+  select::picker-icon { content: ""; flex: none; width: 8px; height: 8px; margin: -4px 2px 0 0; border: solid var(--muted); border-width: 0 2px 2px 0; transform: rotate(45deg); transition: transform .25s var(--ease) }
+  select:open::picker-icon { transform: translateY(4px) rotate(-135deg) }
+  ::picker(select) { width: anchor-size(width); max-height: 340px; margin: 6px 0; padding: 6px; overflow: auto; overscroll-behavior: contain; border: 1px solid var(--line); border-radius: 14px; background: #232326; color: var(--text); box-shadow: 0 14px 40px #00000090; opacity: 0; translate: 0 -8px; transition: opacity .25s ease, translate .25s var(--ease), display .25s allow-discrete, overlay .25s allow-discrete }
+  ::picker(select):popover-open { opacity: 1; translate: none }
+  @starting-style { ::picker(select):popover-open { opacity: 0; translate: 0 -8px } }
+  option { display: flex; align-items: center; gap: 10px; min-height: 38px; padding: 8px 10px; border-radius: 9px; white-space: normal; overflow-wrap: anywhere; cursor: pointer; transition: background-color .15s }
+  option:hover, option:focus-visible { background: var(--tint); outline: none }
+  option:checked { color: var(--blue); font-weight: 600 }
+  option::checkmark { content: ""; order: 1; flex: none; width: 6px; height: 11px; margin: -3px 5px 0 auto; border: solid; border-width: 0 2px 2px 0; transform: rotate(45deg) }
+}
+.suggest { position: fixed; inset: auto; margin: 0; max-height: 300px; padding: 6px; overflow: auto; overscroll-behavior: contain; border: 1px solid var(--line); border-radius: 14px; background: #232326; color: var(--text); box-shadow: 0 14px 40px #00000090; font-weight: 400; opacity: 0; translate: 0 -8px; transition: opacity .25s ease, translate .25s var(--ease), display .25s allow-discrete, overlay .25s allow-discrete }
+.suggest:popover-open { opacity: 1; translate: none }
+@starting-style { .suggest:popover-open { opacity: 0; translate: 0 -8px } }
+.suggest div { padding: 9px 10px; border-radius: 9px; cursor: pointer; overflow-wrap: anywhere }
+.suggest div:hover, .suggest [aria-selected=true] { background: var(--tint-hover) }
 dialog label { margin-top: 12px }
 #comment-list article { border-top: 1px solid var(--line); padding: 10px 0; white-space: pre-wrap; overflow-wrap: anywhere }
 .file-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 9px 0 }
@@ -195,12 +230,26 @@ dialog label { margin-top: 12px }
 .busy::before { content: ""; width: 34px; height: 34px; border: 3px solid var(--line); border-top-color: var(--blue); border-radius: 50%; animation: spin .8s linear infinite }
 @keyframes appear { from { opacity: 0 } }
 @keyframes spin { to { transform: rotate(1turn) } }
-@keyframes rise { from { opacity: 0; translate: 0 8px } }
-#workspace, #home, #dashboard, #timesheet, #login, #issue { animation: rise .24s ease-out }
-.gadget-body > *, #operation-body > *, #comment-list > *, #card-file-list > *, #issue-actions > *, #tasks.fresh > * { animation: rise .2s ease-out }
-dialog { opacity: 0; translate: 0 14px; transition: opacity .18s ease, translate .18s ease, display .18s allow-discrete, overlay .18s allow-discrete }
+@keyframes rise { from { opacity: 0; translate: 0 10px } }
+#workspace, #home, #dashboard, #timesheet, #login { animation: rise .45s var(--ease) }
+#issue { transition: opacity .22s ease }
+#issue.leaving { opacity: 0 }
+#issue > * { animation: rise .55s var(--ease) backwards }
+#issue > :nth-child(n+3) { animation-delay: .06s }
+#issue > :nth-child(n+4) { animation-delay: .12s }
+#issue > :nth-child(n+6) { animation-delay: .18s }
+#issue > :nth-child(n+8) { animation-delay: .24s }
+.gadget-body > *, #operation-body > *, #comment-list > *, #card-file-list > *, #tasks.fresh > * { animation: rise .4s var(--ease) backwards }
+#tasks.fresh > :nth-child(n+2) { animation-delay: 35ms }
+#tasks.fresh > :nth-child(n+3) { animation-delay: 70ms }
+#tasks.fresh > :nth-child(n+4) { animation-delay: 105ms }
+#tasks.fresh > :nth-child(n+5) { animation-delay: 140ms }
+#tasks.fresh > :nth-child(n+6) { animation-delay: 175ms }
+#tasks.fresh > :nth-child(n+7) { animation-delay: 210ms }
+#tasks.fresh > :nth-child(n+8) { animation-delay: 245ms }
+dialog { opacity: 0; translate: 0 14px; transition: opacity .28s ease, translate .28s ease, display .28s allow-discrete, overlay .28s allow-discrete }
 dialog[open] { opacity: 1; translate: none }
-dialog::backdrop { opacity: 0; transition: opacity .18s ease, display .18s allow-discrete, overlay .18s allow-discrete }
+dialog::backdrop { opacity: 0; transition: opacity .28s ease, display .28s allow-discrete, overlay .28s allow-discrete }
 dialog[open]::backdrop { opacity: 1 }
 @starting-style {
   dialog[open] { opacity: 0; translate: 0 14px }
@@ -221,16 +270,16 @@ form > details + button { margin-top: 20px }
 .backdrop { position: absolute; inset: 0; display: block; overflow: hidden; background: #0e141d; pointer-events: none }
 #backdrop { position: fixed; z-index: -1; transition: opacity .2s ease }
 #backdrop.faded { opacity: 0 }
-.backdrop i { display: none; position: absolute; animation: 48s ease-in-out infinite alternate }
+.backdrop i { display: none; position: absolute; animation: 34s ease-in-out infinite alternate }
 .backdrop.still i, .backdrop.idle i { animation-play-state: paused }
 [data-bg=glow] i { display: block; width: 78%; height: 110%; border-radius: 50% }
-[data-bg=glow] i:nth-child(1) { left: -22%; top: -42%; background: radial-gradient(closest-side, #1a62d8a6, #1a62d800); animation-name: drift-1 }
-[data-bg=glow] i:nth-child(2) { right: -24%; top: -14%; background: radial-gradient(closest-side, #7a3fd08c, #7a3fd000); animation-name: drift-2; animation-duration: 61s }
-[data-bg=glow] i:nth-child(3) { left: 14%; bottom: -62%; background: radial-gradient(closest-side, #0f9a9a85, #0f9a9a00); animation-name: drift-3; animation-duration: 54s }
+[data-bg=glow] i:nth-child(1) { left: -22%; top: -42%; background: radial-gradient(closest-side, #2458b066, #2458b000); animation-name: drift-1 }
+[data-bg=glow] i:nth-child(2) { right: -24%; top: -14%; background: radial-gradient(closest-side, #5d3f9e57, #5d3f9e00); animation-name: drift-2; animation-duration: 43s }
+[data-bg=glow] i:nth-child(3) { left: 14%; bottom: -62%; background: radial-gradient(closest-side, #14777a4d, #14777a00); animation-name: drift-3; animation-duration: 38s }
 @keyframes drift-1 { to { transform: translate(34%, 22%) scale(1.15) } }
 @keyframes drift-2 { to { transform: translate(-32%, 26%) scale(.9) } }
 @keyframes drift-3 { to { transform: translate(26%, -24%) scale(1.2) } }
-[data-bg=gradient] i:first-child { display: block; inset: 0 -200% 0 0; background: linear-gradient(100deg, #0c2550, #2d1a5c 33%, #0a4450 66%, #0c2550); animation-name: slide; animation-duration: 70s }
+[data-bg=gradient] i:first-child { display: block; inset: 0 -200% 0 0; background: linear-gradient(100deg, #0e1f3f, #241a45 33%, #0d333d 66%, #0e1f3f); animation-name: slide; animation-duration: 70s }
 @keyframes slide { to { transform: translateX(-66.6%) } }
 [data-bg=dots] i:first-child, [data-bg=grid] i:first-child { display: block; inset: -32px; animation: pattern 14s linear infinite }
 [data-bg=dots] { background: linear-gradient(155deg, #0e2140, #0e141d 60%) }
@@ -245,12 +294,20 @@ form > details + button { margin-top: 20px }
 
 .sheet-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 14px }
 .sheet-bar h1 { font-size: 23px; margin: 0 8px; min-width: 190px; text-align: center }
-.sheet-bar .arrow { width: 38px; padding: 8px 0 }
-.sheet-hours { margin: 0 6px 0 auto; font-weight: 600 }
+.sheet-bar button { padding: 7px 12px; font-size: 14px }
+.sheet-bar .arrow { width: 36px; padding: 7px 0 }
+.sheet-hours { min-width: 168px; min-height: 26px; margin: 0 6px 0 auto; font-weight: 600 }
 .sheet-hours i { display: block; height: 5px; margin-top: 5px; border-radius: 3px; background: var(--raised); overflow: hidden }
 .sheet-hours b { display: block; height: 100%; width: 0; background: var(--blue); border-radius: 3px; transition: width .4s ease }
 #sheet-scroll { overflow: auto; max-height: calc(100vh - 220px); min-height: 180px; overscroll-behavior: contain; transition: opacity .2s ease }
-.loading #sheet-scroll { opacity: .45 }
+/* Быстрая загрузка проходит незаметно, долгая слегка приглушает содержимое. */
+#tasks { transition: opacity .3s ease }
+.loading #sheet-scroll, #tasks.loading { opacity: .65; transition-delay: .4s }
+#sheet-scroll { animation: rise .45s var(--ease) }
+.joined { display: flex }
+.sheet-bar .joined button:first-child { border-radius: 12px 0 0 12px }
+.sheet-bar .joined .caret { border-left: 0; border-radius: 0 12px 12px 0; padding: 7px 13px }
+.joined .caret::after { margin-left: 0 }
 .sheet { table-layout: fixed; width: 100%; min-width: 1370px; border-collapse: separate; border-spacing: 0; font-size: 14px }
 .col-issue { width: clamp(250px, 21vw, 460px) }
 .col-sum { width: 86px }
@@ -276,9 +333,9 @@ form > details + button { margin-top: 20px }
 .sheet .today { box-shadow: inset 2px 0 var(--blue), inset -2px 0 var(--blue) }
 .sheet thead .today { color: var(--blue); box-shadow: inset 2px 0 var(--blue), inset -2px 0 var(--blue), inset 0 2px var(--blue) }
 .sheet tfoot .today { box-shadow: inset 2px 0 var(--blue), inset -2px 0 var(--blue), inset 0 -2px var(--blue) }
-.sheet td button { display: block; width: calc(100% - 6px); max-width: 64px; height: 34px; margin: auto; padding: 0; border-radius: 9px; background: none; color: var(--text) }
-.sheet td .filled { background: #0a5cad; font-weight: 600 }
-.sheet td .filled:hover { background: #0f6fce }
+.sheet td button { display: block; width: calc(100% - 6px); max-width: 64px; height: 34px; margin: auto; padding: 0; border-color: transparent; border-radius: 9px; background: none; color: var(--text) }
+.sheet td .filled { background: #2a4f80; font-weight: 600 }
+.sheet td .filled:hover { background: #35629d }
 .sheet td .empty { color: transparent }
 .sheet td .empty:hover { background: #ffffff1a; color: var(--muted) }
 .sheet td button:focus-visible { outline-offset: -2px }
@@ -286,11 +343,18 @@ form > details + button { margin-top: 20px }
 .sheet tfoot .short { color: #ffb340 }
 .caret::after { content: ""; display: inline-block; width: 7px; height: 7px; margin: 0 0 3px 10px; border: solid; border-width: 0 2px 2px 0; transform: rotate(45deg); transition: transform .2s ease }
 .caret[aria-expanded=true]::after { transform: translateY(4px) rotate(-135deg) }
-#periods { position: fixed; inset: auto; width: min(560px, calc(100% - 24px)); max-height: min(75vh, 640px); overflow: auto; margin: 0; padding: 20px 22px; border: 1px solid var(--line); border-radius: 22px; background: var(--card); color: var(--text); box-shadow: 0 18px 50px #000000a0; opacity: 0; translate: 0 -10px; transition: opacity .18s ease, translate .18s ease, display .18s allow-discrete, overlay .18s allow-discrete }
+#menu { position: fixed; inset: auto; margin: 0; min-width: 200px; padding: 6px; border: 1px solid var(--line); border-radius: 16px; background: #232326; color: var(--text); box-shadow: 0 14px 40px #00000090; opacity: 0; translate: 0 -8px; transition: opacity .22s ease, translate .22s var(--ease), display .22s allow-discrete, overlay .22s allow-discrete }
+#menu:popover-open { opacity: 1; translate: none }
+@starting-style { #menu:popover-open { opacity: 0; translate: 0 -8px } }
+#menu button { display: block; width: 100%; text-align: left; background: none; border-color: transparent; border-radius: 10px; padding: 10px 14px }
+#menu button:hover { background: var(--tint) }
+#periods { position: fixed; inset: auto; width: min(560px, calc(100% - 24px)); max-height: min(75vh, 640px); overflow: auto; margin: 0; padding: 20px 22px; border: 1px solid var(--line); border-radius: 22px; background: var(--card); color: var(--text); box-shadow: 0 18px 50px #000000a0; opacity: 0; translate: 0 -10px; transition: opacity .28s ease, translate .28s ease, display .28s allow-discrete, overlay .28s allow-discrete }
 #periods:popover-open { opacity: 1; translate: none }
 @starting-style { #periods:popover-open { opacity: 0; translate: 0 -10px } }
 #periods h2 { font-size: 18px; margin-bottom: 6px }
-.period { padding: 14px 0; border-bottom: 1px solid var(--line); animation: rise .2s ease-out }
+.period { padding: 14px 0; border-bottom: 1px solid var(--line) }
+.period.fresh { animation: rise .4s var(--ease) }
+#period-message.busy { min-height: 250px; align-content: center; padding: 0 }
 .period-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; min-height: 38px }
 .period-head > :last-child:not(:nth-child(2)) { margin-left: auto }
 .badge { font-size: 12px; font-weight: 600; padding: 3px 10px; border-radius: 999px; background: var(--raised); color: var(--text) }
@@ -304,7 +368,7 @@ form > details + button { margin-top: 20px }
 .period-foot { display: flex; justify-content: space-between; gap: 14px; font-size: 13px; color: var(--muted) }
 #periods .actions { justify-content: space-between; margin: 14px 0 0 }
 @media (prefers-reduced-motion: reduce) {
-  *, ::before, ::after, ::backdrop, ::details-content { animation-duration: .01ms !important; transition-duration: .01ms !important }
+  *, ::before, ::after, ::backdrop, ::details-content, ::picker(select) { animation-duration: .01ms !important; transition-duration: .01ms !important }
   .backdrop i { animation: none !important }
   .busy::before { animation-duration: 3s !important }
 }
@@ -360,14 +424,13 @@ form > details + button { margin-top: 20px }
     </form>
   </section>
   <nav class="actions" id="navigation" hidden aria-label="Работа с задачами">
-    <button id="mine">Мои задачи</button>
+    <button id="mine" aria-pressed="true">Мои задачи</button>
     <button id="dashboards">Рабочий стол</button>
     <button id="timesheet-open">Табель</button>
-    <button id="new-issue">Создать задачу</button>
     <button id="boards">Доски</button>
-    <button id="notifications" hidden>Уведомления</button>
-    <button id="api-access">Проверить API</button>
     <form id="query"><input id="jql" aria-label="Ключ задачи, текст или запрос JQL" placeholder="Ключ задачи, текст или запрос JQL" maxlength="3500" required><button>Найти</button></form>
+    <button id="new-issue" class="primary">Создать задачу</button>
+    <button id="more" class="caret">Ещё</button>
   </nav>
   <p class="error" id="notice" role="alert" hidden></p>
   <section id="dashboard" hidden aria-label="Рабочий стол">
@@ -386,7 +449,7 @@ form > details + button { margin-top: 20px }
       <button id="sheet-now">Текущий месяц</button>
       <button id="sheet-refresh">Обновить</button>
       <div class="sheet-hours"><span id="sheet-total"></span><i><b id="sheet-progress"></b></i></div>
-      <button id="periods-open" class="caret" aria-expanded="false" aria-controls="periods">Отправить текущий период</button>
+      <div class="joined"><button id="period-send">Отправить текущий период</button><button id="periods-open" class="caret" aria-expanded="false" aria-controls="periods" aria-label="Недавние периоды" title="Недавние периоды"></button></div>
       <button id="sheet-log" class="primary">Списать время</button>
     </div>
     <p id="sheet-message" role="status" hidden></p>
@@ -435,6 +498,7 @@ form > details + button { margin-top: 20px }
   <div id="operation-body"></div>
   <p id="operation-error" class="error" role="alert" hidden></p>
 </dialog>
+<div id="menu" popover aria-label="Ещё"></div>
 <div id="periods" popover aria-label="Недавние табели">
   <h2>Недавние табели</h2>
   <p id="period-message" role="status" hidden></p>

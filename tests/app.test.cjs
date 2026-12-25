@@ -28,7 +28,7 @@ function load() {
       return nodes.get(id);
     },
   };
-  const context = vm.createContext({ window, document });
+  const context = vm.createContext({ window, document, setTimeout, clearTimeout });
   for (const script of scripts) vm.runInContext(script, context);
   const call = (name, ...args) => {
     context.args = args;
@@ -83,7 +83,7 @@ test("форма поиска отправляет текст, JQL и ключ �
   const search = value => {
     el("jql").value = value;
     el("query").onsubmit({ preventDefault() {} });
-    return sent.at(-1);
+    return sent.filter(({ action }) => action !== "permissions").at(-1);
   };
   assert.match(search("vpn не работает").jql, /^text ~ "vpn не работает"/);
   assert.equal(search("project = PB").jql, "project = PB");

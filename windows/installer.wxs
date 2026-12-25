@@ -30,7 +30,15 @@
     </InstallExecuteSequence>
     <Media Id="1" Cabinet="app.cab" EmbedCab="yes"/>
     <Icon Id="app.ico" SourceFile="assets/icon.ico"/>
-    <Binary Id="AppIcon" SourceFile="assets/icon.ico"/>
+    <!-- Windows Installer грубо растягивает картинки, поэтому иконка не растягивается: для каждого масштаба экрана своя. -->
+    <Property Id="DPI">
+      <RegistrySearch Id="ScreenDpi" Root="HKCU" Key="Control Panel\Desktop\WindowMetrics" Name="AppliedDPI" Type="raw"/>
+    </Property>
+    <Binary Id="Panel" SourceFile="windows/dialogs/panel.bmp"/>
+    <Binary Id="Icon96" SourceFile="windows/dialogs/icon-96.bmp"/>
+    <Binary Id="Icon120" SourceFile="windows/dialogs/icon-120.bmp"/>
+    <Binary Id="Icon144" SourceFile="windows/dialogs/icon-144.bmp"/>
+    <Binary Id="Icon192" SourceFile="windows/dialogs/icon-192.bmp"/>
     <Property Id="ARPPRODUCTICON" Value="app.ico"/>
     <Property Id="ARPNOMODIFY" Value="1"/>
     <!-- wixl не записывает версии файлов, поэтому при обновлении заменяем все файлы. -->

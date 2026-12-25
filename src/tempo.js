@@ -123,8 +123,12 @@ function drawSheet({ worklogs, schedule }) {
   status("sheet-message", rows.length ? "" : "В этом месяце время ещё не записано.");
 }
 
+let shownSheet = "";
+
 async function loadSheet() {
   const run = ++sheetRun;
+  const now = new Date();
+  el("sheet-now").hidden = sheetMonth.getFullYear() === now.getFullYear() && sheetMonth.getMonth() === now.getMonth();
   const last = new Date(sheetMonth.getFullYear(), sheetMonth.getMonth() + 1, 0);
   el("sheet-title").textContent = `${monthNames[sheetMonth.getMonth()]} ${sheetMonth.getFullYear()}`;
   const busy = el("timesheet").classList;
@@ -134,12 +138,18 @@ async function loadSheet() {
   if (run !== sheetRun) return;
   busy.remove("loading");
   if (error) {
+    shownSheet = "";
     el("sheet-scroll").hidden = true;
     el("sheet-total").textContent = "";
     el("sheet-progress").style.width = "0";
     status("sheet-message", error, true);
     return;
   }
+  if (!el("period-list").children.length) loadPeriods();
+  // Те же данные не рисуем заново, чтобы таблица не моргала.
+  const sheet = JSON.stringify([isoDate(sheetMonth), isoDate(now), data]);
+  if (sheet === shownSheet) return;
+  shownSheet = sheet;
   drawSheet(data);
   const scroll = el("sheet-scroll");
   const today = scroll.querySelector("th.today");
@@ -156,6 +166,7 @@ function showMonth(shift) {
 function resetSheet() {
   sheetRun++;
   sheetMonth = null;
+  shownSheet = "";
   hidePeriods();
   el("sheet-table").replaceChildren();
   el("sheet-scroll").hidden = true;
@@ -184,6 +195,7 @@ const approvalActions = {
 };
 let periodCount = 3;
 let periodRun = 0;
+let shownPeriods = "";
 
 /** Tempo отдаёт даты строкой или частями, понимаем оба вида. */
 function tempoDate(value) {
@@ -235,7 +247,7 @@ function periodCard(period, index, periods) {
 async function loadPeriods() {
   const run = ++periodRun;
   const list = el("period-list");
-  if (!list.children.length) status("period-message", "Загрузка периодов…");
+  if (!list.children.length) status("period-message", "Загрузка периодов…", false, true);
   el("period-more").disabled = true;
   const { data, error } = await request("periods", { date: isoDate(new Date()), count: periodCount });
   if (run !== periodRun) return;
@@ -245,12 +257,35 @@ async function loadPeriods() {
   const [first] = listOf(data);
   const reason = first ? `Не удалось разобрать периоды Tempo. Поля ответа: ${Object.keys(first).join(", ")}; ${Object.keys(first.period ?? {}).join(", ")}.` : "Tempo не вернул периоды табеля.";
   status("period-message", error ?? (periods.length ? "" : reason), Boolean(error));
-  if (!error) list.replaceChildren(...periods.map(periodCard));
+  const loaded = JSON.stringify(periods);
+  if (error || loaded === shownPeriods) return;
+  shownPeriods = loaded;
+  const before = list.children.length;
+  list.replaceChildren(...periods.map(periodCard));
+  // Плавно появляются только новые строки, остальные остаются на месте.
+  [...list.children].slice(before).forEach(card => card.classList.add("fresh"));
+}
+
+/** Кнопка «Отправить текущий период»: сразу открывает окно отправки. */
+async function submitCurrent() {
+  const send = el("period-send");
+  const generation = session;
+  send.disabled = true;
+  const { data, error } = await request("periods", { date: isoDate(new Date()), count: periodCount });
+  send.disabled = false;
+  if (session !== generation || el("timesheet").hidden) return;
+  const periods = readPeriods(data);
+  const current = periods.find(period => period.current);
+  if (error) toast(error);
+  else if (!current) toast("Tempo не вернул текущий период. Откройте список периодов стрелкой рядом.");
+  else if (canSubmit(current)) submitPeriod(current, periods);
+  else toast(`Отправить нельзя, статус текущего периода: ${periodStatuses[current.status]?.[0] ?? current.status}`);
 }
 
 function hidePeriods() {
   periodRun++;
   periodCount = 3;
+  shownPeriods = "";
   el("periods").hidePopover?.();
   el("period-list").replaceChildren();
 }
@@ -338,17 +373,8 @@ function approvalLog() {
   });
 }
 
-el("periods").addEventListener("toggle", event => {
-  el("periods-open").setAttribute("aria-expanded", String(event.newState === "open"));
-});
-el("periods-open").onclick = () => {
-  const place = el("periods-open").getBoundingClientRect();
-  const panel = el("periods");
-  panel.style.top = `${place.bottom + 8}px`;
-  panel.style.right = `${Math.max(12, document.documentElement.clientWidth - place.right)}px`;
-  panel.togglePopover();
-  if (panel.matches(":popover-open")) loadPeriods();
-};
+dropdown(el("periods-open"), el("periods"), loadPeriods);
+el("period-send").onclick = submitCurrent;
 el("period-more").onclick = () => {
   periodCount += 4;
   loadPeriods();
@@ -383,6 +409,79 @@ function checkRow(parent, label) {
   box.type = "checkbox";
   parent.append(node("label", "check", box, label));
   return box;
+}
+
+/** Подсказки под полем ввода. Возвращает список, который можно дополнять. */
+function suggest(input, picked) {
+  const items = [];
+  const panel = node("div", "suggest");
+  panel.popover = "manual";
+  panel.id = "suggestions";
+  panel.setAttribute("role", "listbox");
+  input.after(panel);
+  input.autocomplete = "off";
+  input.setAttribute("role", "combobox");
+  input.setAttribute("aria-controls", panel.id);
+  input.setAttribute("aria-expanded", "false");
+  let active = -1;
+  const close = () => {
+    panel.hidePopover();
+    active = -1;
+    input.setAttribute("aria-expanded", "false");
+    input.removeAttribute("aria-activedescendant");
+  };
+  const choose = text => {
+    input.value = text;
+    close();
+    picked();
+  };
+  const mark = index => {
+    active = index;
+    [...panel.children].forEach((row, place) => row.setAttribute("aria-selected", String(place === index)));
+    panel.children[index].scrollIntoView({ block: "nearest" });
+    input.setAttribute("aria-activedescendant", panel.children[index].id);
+  };
+  const open = all => {
+    const term = all ? "" : input.value.trim().toLowerCase();
+    const found = items.filter(text => text.toLowerCase().includes(term)).slice(0, 30);
+    if (!found.length) return close();
+    active = -1;
+    panel.replaceChildren(...found.map((text, index) => {
+      const row = node("div", "", text);
+      row.id = `suggestion-${index}`;
+      row.setAttribute("role", "option");
+      // Иначе поле потеряет фокус раньше, чем сработает щелчок.
+      row.onmousedown = event => event.preventDefault();
+      row.onclick = event => {
+        event.preventDefault();
+        choose(text);
+      };
+      return row;
+    }));
+    const place = input.getBoundingClientRect();
+    Object.assign(panel.style, { top: `${place.bottom + 6}px`, left: `${place.left}px`, width: `${place.width}px` });
+    panel.showPopover();
+    input.setAttribute("aria-expanded", "true");
+  };
+  input.addEventListener("input", () => open(false));
+  input.addEventListener("click", () => open(true));
+  input.addEventListener("blur", close);
+  input.addEventListener("keydown", event => {
+    const shown = panel.matches(":popover-open");
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      if (!shown) open(true);
+      const count = panel.children.length;
+      if (count) mark((active + (event.key === "ArrowDown" ? 1 : active < 0 ? 0 : -1) + count) % count);
+    } else if (shown && event.key === "Enter" && active >= 0) {
+      event.preventDefault();
+      choose(panel.children[active].textContent);
+    } else if (shown && event.key === "Escape") {
+      event.preventDefault();
+      close();
+    }
+  });
+  return items;
 }
 
 function logTime({ key = "", summary = "", date = isoDate(new Date()) }) {
@@ -442,9 +541,6 @@ function logTime({ key = "", summary = "", date = isoDate(new Date()) }) {
     issue.required = true;
     issue.placeholder = "Ключ задачи, например PB-123";
     issue.value = key && [key, summary].filter(Boolean).join(" · ");
-    const known = document.createElement("datalist");
-    known.id = "known-issues";
-    issue.setAttribute("list", known.id);
     const comment = input(form, "Описание *", "textarea");
     comment.required = true;
     comment.rows = 3;
@@ -474,7 +570,7 @@ function logTime({ key = "", summary = "", date = isoDate(new Date()) }) {
     const optional = node("div");
     extra.append(optional);
     const another = checkRow(extra, "Ещё запись: не закрывать окно после сохранения");
-    form.append(known, row, hint, needed, more, submit);
+    form.append(row, hint, needed, more, submit);
 
     const readTime = () => parseTime(time.value);
 
@@ -522,12 +618,9 @@ function logTime({ key = "", summary = "", date = isoDate(new Date()) }) {
     showTime();
     loadOptions();
     (key ? comment : issue).focus();
+    const known = suggest(issue, loadOptions);
     run("list", { start: 0, jql: defaultJql }).then(page => {
-      known.replaceChildren(...(page?.issues ?? []).map(({ key, fields }) => {
-        const option = document.createElement("option");
-        option.value = `${key} · ${fields.summary}`;
-        return option;
-      }));
+      known.push(...(page?.issues ?? []).map(({ key, fields }) => `${key} · ${fields.summary}`));
     }).catch(() => {});
   });
 }
