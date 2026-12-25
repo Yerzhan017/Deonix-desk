@@ -152,7 +152,7 @@ fn run() -> Result<(), Box<dyn Error>> {
     let mut context = WebContext::new(cache);
     let builder = WebViewBuilder::new_with_web_context(&mut context)
         .with_incognito(true)
-        .with_background_color((0, 0, 0, 255))
+        .with_background_color((14, 20, 29, 255))
         .with_html(html)
         .with_navigation_handler(|url| url == "about:blank" || url.starts_with("data:text/html"))
         .with_new_window_req_handler(|_, _| NewWindowResponse::Deny)

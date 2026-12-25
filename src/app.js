@@ -126,11 +126,12 @@ function request(action, parameters = {}) {
   });
 }
 
-function status(id, message = "", error = false) {
+function status(id, message = "", error = false, busy = false) {
   const node = el(id);
   node.textContent = message;
   node.hidden = !message;
   node.classList.toggle("error", error);
+  node.classList.toggle("busy", busy);
 }
 
 const serverLabel = url => url.replace(/^https:\/\//, "").replace(/\/$/, "");
@@ -369,7 +370,7 @@ async function loadIssue(key, focus = true) {
     button.setAttribute("aria-pressed", String(button.dataset.key === key));
   }
   el("issue").hidden = true;
-  status("detail-message", `Загрузка ${key}…`);
+  status("detail-message", `Загрузка ${key}…`, false, true);
   const { data, error } = await request("issue", { key });
   if (generation !== issueRequest) return;
   if (error) {
